@@ -1,0 +1,64 @@
+name: Build
+
+# Builds the fiio-disc-podcasts package for the FiiO Snowsky Disc and makes it
+# downloadable. The MIPS toolchain (nan2008 LVGL/FreeType/jsoncpp) and the
+# V2.73 sysroot (glibc 2.29 + libcurl/libstdc++) cannot be rebuilt from public
+# sources, so they are hosted in the build-deps-v1 release and restored here.
+# See scripts/ci/restore_env.sh.
+#
+# Downloads:
+#   - every run uploads a "fiio-disc-podcasts" build artifact (Actions page);
+#   - pushing a v* tag additionally creates a GitHub Release with the zip.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: ci/*.tar.gz
+          key: fiio-${{ hashFiles('ci/SHA256SUMS') }}
+
+      - name: Restore build environment
+        run: sh scripts/ci/restore_env.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/fiio-env"
+
+      - name: Build app
+        run: |
+          export FIO_DISC_PODCASTS_DEPS="$RUNNER_TEMP/fiio-env/deps"
+          export FIO_DISC_PODCASTS_SDK="$RUNNER_TEMP/fiio-env/sdk"
+          export FIO_DISC_PODCASTS_BUILD_DIR="$RUNNER_TEMP/fiio-env/appbuild"
+          sh scripts/build_v273.sh
+
+      - name: Package
+        run: |
+          cd "$RUNNER_TEMP/fiio-env/appbuild/build/tfcard/apps"
+          zip -r -X "$GITHUB_WORKSPACE/fiio-disc-podcasts.zip" fiio-disc-podcasts
+          unzip -l "$GITHUB_WORKSPACE/fiio-disc-podcasts.zip"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fiio-disc-podcasts
+          path: fiio-disc-podcasts.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag' && github.ref_name != 'v1.0.0' && github.ref_name != 'v1.0.1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$GITHUB_WORKSPACE/fiio-disc-podcasts.zip" \
+            --title "fiio-disc-podcasts $GITHUB_REF_NAME" \
+            --verify-tag --notes "Firmware 2.73 package. Download the ZIP and follow the installation steps in the README."

@@ -1,0 +1,4 @@
+#ifndef HOST_STUB_LINUX_INPUT_H
+#define HOST_STUB_LINUX_INPUT_H
+#define EVIOCGNAME(len) 0
+#endif

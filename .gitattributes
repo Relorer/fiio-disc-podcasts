@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.ps1 text
+*.png binary
+*.ttc binary
+*.tar.gz binary
+*.webp binary
+ci/SHA256SUMS text eol=lf
