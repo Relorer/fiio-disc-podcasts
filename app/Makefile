@@ -118,9 +118,11 @@ build/%.o: src/%.c | build
 build/fbdev.o: $(LV_DRIVERS)/display/fbdev.c | build
 	$(CC) $(CPPFLAGS) $(filter-out -Wextra -Werror,$(CFLAGS)) -c $< -o $@
 
+build/thumbnail.o: src/jpeg_stb.h src/stb_image.h
+
 # Upstream stb_image is not -Werror clean; it only provides the JPEG fallback
 # decoder for thumbnails and embedded covers.
-build/jpeg_stb.o: src/jpeg_stb.c src/stb_image.h | build
+build/jpeg_stb.o: src/jpeg_stb.c src/jpeg_stb.h src/stb_image.h | build
 	$(CC) $(CPPFLAGS) $(filter-out -Wextra -Werror,$(CFLAGS)) -c $< -o $@
 
 build/evdev.o: $(LV_DRIVERS)/indev/evdev.c | build

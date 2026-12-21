@@ -2,6 +2,7 @@
 #include "lvgl/src/extra/libs/sjpg/tjpgd.h"
 #include "lvgl/src/extra/libs/png/lodepng.h"
 #include "stb_image.h"
+#include "jpeg_stb.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,10 +73,12 @@ static int sample_block(JDEC *decoder, void *data, JRECT *rect)
     return 1;
 }
 
-// tjpgd rejects progressive JPEG (and a few other variants) that common
-// podcast artwork uses. Decode those fully in memory instead; the artwork is
-// at most 8 MB and the result is only sampled down to AVATAR_SIZE pixels.
-static bool decode_jpeg_full(sampler *s)
+// A progressive 4:4:4 JPEG needs about 12 bytes per pixel in stb_image
+// (coefficients, component planes and RGB). Keep full-frame thumbnail
+// decodes near 12 MiB and use block averages for larger progressive covers.
+enum { THUMB_FULL_MAX_PIXELS = 1024 * 1024 };
+
+static bool decode_jpeg_fallback(sampler *s)
 {
     if (fseek(s->file, 0, SEEK_END))
         return false;
@@ -90,16 +93,33 @@ static bool decode_jpeg_full(sampler *s)
     int w = 0, h = 0, components = 0;
     bool valid = read_ok && stbi_info_from_memory(data, (int)length, &w, &h, &components) &&
                  w > 0 && h > 0 && w <= 9000000 / h;
-    unsigned char *rgb = valid ? stbi_load_from_memory(data, (int)length, &w, &h,
-                                                       &components, 3) : NULL;
+    unsigned char *rgb = NULL;
+    if (valid && w > THUMB_FULL_MAX_PIXELS / h)
+        rgb = jpeg_dc_preview(data, (int)length, &w, &h);
+    else if (valid)
+        rgb = stbi_load_from_memory(data, (int)length, &w, &h, &components, 3);
     free(data);
     if (!rgb)
         return false;
-    crop(s, w, h);
+    int side = LV_MIN(w, h);
+    int left = (w - side) / 2, top = (h - side) / 2;
     for (int y = 0; y < AVATAR_SIZE; ++y) {
+        int y0 = top + y * side / AVATAR_SIZE;
+        int y1 = top + (y + 1) * side / AVATAR_SIZE;
         for (int x = 0; x < AVATAR_SIZE; ++x) {
-            const unsigned char *pixel = rgb + 3 * (s->y[y] * w + s->x[x]);
-            s->target->pixels[y * AVATAR_SIZE + x] = lv_color_make(pixel[0], pixel[1], pixel[2]);
+            int x0 = left + x * side / AVATAR_SIZE;
+            int x1 = left + (x + 1) * side / AVATAR_SIZE;
+            unsigned sum[3] = {0}, count = 0;
+            for (int iy = y0; iy < LV_MAX(y0 + 1, y1); ++iy) {
+                for (int ix = x0; ix < LV_MAX(x0 + 1, x1); ++ix) {
+                    const unsigned char *pixel = rgb + 3 * (iy * w + ix);
+                    for (int c = 0; c < 3; ++c)
+                        sum[c] += pixel[c];
+                    ++count;
+                }
+            }
+            s->target->pixels[y * AVATAR_SIZE + x] =
+                lv_color_make(sum[0] / count, sum[1] / count, sum[2] / count);
         }
     }
     stbi_image_free(rgb);
@@ -119,7 +139,7 @@ static bool decode_jpeg(sampler *s)
         if (jd_decomp(&jd, sample_block, shift) == JDR_OK)
             return true;
     }
-    return decode_jpeg_full(s);
+    return decode_jpeg_fallback(s);
 }
 
 static bool decode_png(sampler *s)
