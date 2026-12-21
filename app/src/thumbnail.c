@@ -1,6 +1,7 @@
 #include "thumbnail.h"
 #include "lvgl/src/extra/libs/sjpg/tjpgd.h"
 #include "lvgl/src/extra/libs/png/lodepng.h"
+#include "stb_image.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,18 +72,54 @@ static int sample_block(JDEC *decoder, void *data, JRECT *rect)
     return 1;
 }
 
+// tjpgd rejects progressive JPEG (and a few other variants) that common
+// podcast artwork uses. Decode those fully in memory instead; the artwork is
+// at most 8 MB and the result is only sampled down to AVATAR_SIZE pixels.
+static bool decode_jpeg_full(sampler *s)
+{
+    if (fseek(s->file, 0, SEEK_END))
+        return false;
+    long length = ftell(s->file);
+    if (length <= 0 || length > 8388608)
+        return false;
+    rewind(s->file);
+    unsigned char *data = malloc(length);
+    if (!data)
+        return false;
+    bool read_ok = fread(data, length, 1, s->file) == 1;
+    int w = 0, h = 0, components = 0;
+    bool valid = read_ok && stbi_info_from_memory(data, (int)length, &w, &h, &components) &&
+                 w > 0 && h > 0 && w <= 9000000 / h;
+    unsigned char *rgb = valid ? stbi_load_from_memory(data, (int)length, &w, &h,
+                                                       &components, 3) : NULL;
+    free(data);
+    if (!rgb)
+        return false;
+    crop(s, w, h);
+    for (int y = 0; y < AVATAR_SIZE; ++y) {
+        for (int x = 0; x < AVATAR_SIZE; ++x) {
+            const unsigned char *pixel = rgb + 3 * (s->y[y] * w + s->x[x]);
+            s->target->pixels[y * AVATAR_SIZE + x] = lv_color_make(pixel[0], pixel[1], pixel[2]);
+        }
+    }
+    stbi_image_free(rgb);
+    return true;
+}
+
 static bool decode_jpeg(sampler *s)
 {
     uint32_t work[1024];
     JDEC jd;
-    if (jd_prepare(&jd, read_jpeg, work, sizeof(work), s) != JDR_OK ||
-        !jd.width || !jd.height || jd.width > 9000000 / jd.height)
-        return false;
-    int shift = 0;
-    while (shift < 3 && (LV_MIN(jd.width, jd.height) >> (shift + 1)) >= AVATAR_SIZE)
-        ++shift;
-    crop(s, jd.width >> shift, jd.height >> shift);
-    return jd_decomp(&jd, sample_block, shift) == JDR_OK;
+    if (jd_prepare(&jd, read_jpeg, work, sizeof(work), s) == JDR_OK &&
+        jd.width && jd.height && jd.width <= 9000000 / jd.height) {
+        int shift = 0;
+        while (shift < 3 && (LV_MIN(jd.width, jd.height) >> (shift + 1)) >= AVATAR_SIZE)
+            ++shift;
+        crop(s, jd.width >> shift, jd.height >> shift);
+        if (jd_decomp(&jd, sample_block, shift) == JDR_OK)
+            return true;
+    }
+    return decode_jpeg_full(s);
 }
 
 static bool decode_png(sampler *s)

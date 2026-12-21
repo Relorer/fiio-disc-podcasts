@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "media_cover.h"
+#include "cover_shrink.h"
 #include "app.h"
 #include "theme.h"
 
@@ -811,6 +812,20 @@ bool cover_for_url(const std::string &url, std::string &image)
     return fetch_artwork(url, image);
 }
 
+// Stock players refuse to draw multi-megapixel covers that feeds routinely
+// publish. Shrink oversized artwork to a player-friendly PNG; on failure the
+// original bytes are kept.
+void shrink_embedded_cover(std::string &image)
+{
+    unsigned char *small = NULL;
+    size_t size = 0;
+    if (cover_shrink(reinterpret_cast<const unsigned char *>(image.data()), image.size(),
+                     600, &small, &size)) {
+        image.assign(reinterpret_cast<const char *>(small), size);
+        free(small);
+    }
+}
+
 MediaTagResult stage_tags(const char *source, const char *extension, const std::string &image,
                           const MediaTagResult &existing)
 {
@@ -853,6 +868,8 @@ MediaTagResult prepare_tags(const char *source, const char *extension, bool new_
         }
         if (!have_image)
             image.clear();
+        else
+            shrink_embedded_cover(image);
     }
     return cancelled.load() ? tag_failure : stage_tags(source, extension, image, existing);
 }

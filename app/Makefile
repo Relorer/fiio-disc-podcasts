@@ -35,7 +35,7 @@ NET_RUNTIME_LIBS ?=
 TAGLIB_CPPFLAGS ?= -I$(if $(NET_PREFIX),$(NET_PREFIX),/usr)/include/taglib
 TAGLIB_LDLIBS ?= -ltag
 TAGLIB_LICENSE_DIR ?=
-ARTWORK_OBJECTS := build/media_cover.o
+ARTWORK_OBJECTS := build/media_cover.o build/cover_shrink.o
 CPPFLAGS += $(TAGLIB_CPPFLAGS)
 CPPFLAGS += $(NET_CPPFLAGS)
 LDLIBS += $(TAGLIB_LDLIBS) $(NET_LDLIBS)
@@ -62,7 +62,8 @@ LDFLAGS += -no-pie -Wl,--dynamic-linker=$(DYNAMIC_LINKER)
 APP := fiio-disc-podcasts
 TARGET := build/$(APP)-$(BACKEND)
 PACKAGE_DIR := build/tfcard/apps/$(APP)
-OBJECTS := build/main.o build/app.o build/ui.o build/thumbnail.o build/key_input.o build/screen_control.o \
+OBJECTS := build/main.o build/app.o build/ui.o build/thumbnail.o build/jpeg_stb.o \
+           build/key_input.o build/screen_control.o \
            build/status_bar.o build/radio_ui.o build/text_keyboard.o \
            build/$(BACKEND).o $(ARTWORK_OBJECTS) build/fbdev.o build/evdev.o
 
@@ -115,6 +116,11 @@ build/%.o: src/%.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 build/fbdev.o: $(LV_DRIVERS)/display/fbdev.c | build
+	$(CC) $(CPPFLAGS) $(filter-out -Wextra -Werror,$(CFLAGS)) -c $< -o $@
+
+# Upstream stb_image is not -Werror clean; it only provides the JPEG fallback
+# decoder for thumbnails and embedded covers.
+build/jpeg_stb.o: src/jpeg_stb.c src/stb_image.h | build
 	$(CC) $(CPPFLAGS) $(filter-out -Wextra -Werror,$(CFLAGS)) -c $< -o $@
 
 build/evdev.o: $(LV_DRIVERS)/indev/evdev.c | build
