@@ -54,3 +54,11 @@ From the repository root run `.\preview.ps1` in PowerShell. The local SDK must i
 - Click, drag, scroll with the wheel or swipe from the left edge. Keys 1–3 change zoom. F12 saves a transparent 360×360 PNG in `preview`. Escape closes the preview.
 - Changes to UI sources, demo data or app headers restart the preview at the home screen. Use `.\preview.ps1 -NoWatch -Scale 1` to disable watching.
 - Run `.\preview.ps1 -Screenshots` to regenerate the eight English app screenshots in `preview/` as lossless WebP files without opening a window. The device photo and stock player screenshots are preserved. The preview uses demo subscriptions, simulated downloads, battery and Wi-Fi. It does not install updates or access the player's storage.
+
+## Navigation performance
+
+The library, downloads, search results and episode lists each reuse up to ten rows. Scrolling loads more rows automatically. The device keeps up to 32 decoded thumbnails in RAM and stores 38×38 previews alongside cached artwork in `data/art-*.38bgra`. These files can be removed with the app closed. The original artwork and library are separate.
+
+To measure a session, switch tabs, open a podcast and return from several episodes. Exit through the normal exit dialog. The app writes up to 64 recent transitions to `apps/fiio-disc-podcasts/data/navigation.csv` on the card. The file is replaced after the next session with transitions. The last column measures milliseconds from the latest input sample to the LVGL refresh callback for the changed screen or tab. It excludes later background artwork loads. Compare repeat visits separately from first visits.
+
+Normal library saves use a background writer. Startup migration and shutdown wait for pending writes. If memory is too low for a snapshot or a thread cannot start, the app falls back to a synchronous save.

@@ -62,7 +62,7 @@ LDFLAGS += -no-pie -Wl,--dynamic-linker=$(DYNAMIC_LINKER)
 APP := fiio-disc-podcasts
 TARGET := build/$(APP)-$(BACKEND)
 PACKAGE_DIR := build/tfcard/apps/$(APP)
-OBJECTS := build/main.o build/app.o build/ui.o build/key_input.o build/screen_control.o \
+OBJECTS := build/main.o build/app.o build/ui.o build/thumbnail.o build/key_input.o build/screen_control.o \
            build/status_bar.o build/radio_ui.o build/text_keyboard.o \
            build/$(BACKEND).o $(ARTWORK_OBJECTS) build/fbdev.o build/evdev.o
 

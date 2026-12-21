@@ -144,6 +144,15 @@ episode_t *backend_episode_by_id(int episode_id)
     return NULL;
 }
 
+int backend_list_episodes(int id, int *ids, int capacity)
+{
+    int count = 0;
+    for (int i = 0; i < episode_count && count < capacity; ++i)
+        if (id ? episodes[i].podcast_id == id : episodes[i].dl != DL_NONE)
+            ids[count++] = episodes[i].id;
+    return count;
+}
+
 episode_t *backend_episode_at(int podcast_id, int index)
 {
     int seen = 0;
@@ -230,8 +239,11 @@ void backend_toggle_download(int episode_id)
     bump();
 }
 
-void backend_poll(uint32_t dt_ms)
+int backend_artwork_revision(void) { return 0; }
+
+void backend_poll(uint32_t dt_ms, bool interacting)
 {
+    (void)interacting;
     bool finished = false;
     for (int i = 0; i < episode_count; ++i) {
         episode_t *episode = &episodes[i];
@@ -288,6 +300,14 @@ bool backend_episode_has_transcript(const episode_t *episode)
 }
 
 const char *backend_feed_status(int id) { (void)id; return NULL; }
+
+void backend_artwork_keys(const podcast_t *podcast, const episode_t *ep, char *base, char *fallback, size_t size)
+{
+    (void)podcast;
+    (void)ep;
+    (void)size;
+    base[0] = fallback[0] = 0;
+}
 
 bool backend_artwork_path(const podcast_t *podcast, const episode_t *episode, char *out, size_t size)
 {

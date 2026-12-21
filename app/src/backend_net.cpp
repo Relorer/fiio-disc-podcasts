@@ -40,7 +40,7 @@
 
 namespace {
 constexpr int max_feeds = 128;
-constexpr int max_episodes = 2048;
+constexpr int max_episodes = BACKEND_LIBRARY_LIMIT;
 constexpr size_t max_response = 8 * 1024 * 1024;
 constexpr unsigned library_version = 5;
 constexpr size_t max_episode_description = 8192;
@@ -147,40 +147,117 @@ bool web_url(const std::string &url)
     return url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0;
 }
 
-void save()
+// The writer owns an immutable snapshot. The UI can keep mutating the library
+// while the SD card is busy. Keep the existing library-v1 byte layout.
+struct Snapshot {
+    std::vector<char> bytes;
+    FILE *direct = nullptr;
+    bool ok = true;
+
+    void append(const void *src, size_t length)
+    {
+        if (direct) {
+            if (ok && length)
+                ok = fwrite(src, 1, length, direct) == length;
+            return;
+        }
+        const char *data = static_cast<const char *>(src);
+        if (length)
+            bytes.insert(bytes.end(), data, data + length);
+    }
+
+    void capture()
+    {
+        size_t size = offsetof(Library, feed) + sizeof(Feed) * library.feeds +
+            library.episodes * (sizeof(episode_t) + media_name_size + sizeof(Transcript) +
+                                sizeof(library.episode_image[0]) + sizeof(uint32_t));
+        for (int i = 0; i < library.episodes; ++i)
+            size += episode_descriptions[i].size();
+        if (!direct)
+            bytes.reserve(size);
+        append(&library, offsetof(Library, feed));
+        append(library.feed, sizeof(Feed) * library.feeds);
+        append(library.episode, sizeof(episode_t) * library.episodes);
+        append(library.media_name, media_name_size * library.episodes);
+        append(library.transcript, sizeof(Transcript) * library.episodes);
+        append(library.episode_image, sizeof(library.episode_image[0]) * library.episodes);
+        for (int i = 0; i < library.episodes; ++i) {
+            const auto &text = episode_descriptions[i];
+            uint32_t length = text.size();
+            append(&length, sizeof(length));
+            append(text.data(), length);
+        }
+    }
+};
+
+pthread_t writer;
+bool saving, write_ok;
+std::atomic<bool> write_done;
+int artwork_revision;
+
+bool commit_library(FILE *file, bool ok)
 {
-    if (!dirty || time(nullptr) < next_save_attempt)
+    if (fclose(file) || !ok)
+        return false;
+#ifdef _WIN32
+    return MoveFileExA(LIBRARY ".tmp", LIBRARY, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    return rename(LIBRARY ".tmp", LIBRARY) == 0;
+#endif
+}
+
+void *write_snapshot(void *ptr)
+{
+    std::unique_ptr<Snapshot> snapshot(static_cast<Snapshot *>(ptr));
+    FILE *file = fopen(LIBRARY ".tmp", "wb");
+    write_ok = false;
+    if (file) {
+        const auto &bytes = snapshot->bytes;
+        bool written = fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+        write_ok = commit_library(file, written);
+    }
+    snapshot.reset();
+    write_done.store(true);
+    return nullptr;
+}
+
+void finish_save()
+{
+    if (saving) {
+        pthread_join(writer, nullptr);
+        saving = false;
+        dirty = dirty || !write_ok;
+    }
+}
+
+void save(bool wait = false)
+{
+    if (saving && (wait || write_done.load()))
+        finish_save();
+    if (saving || !dirty || (!wait && time(nullptr) < next_save_attempt))
         return;
     next_save_attempt = time(nullptr) + 2;
-    FILE *file = fopen(LIBRARY ".tmp", "wb");
-    if (!file)
-        return;
-    bool ok = fwrite(&library, offsetof(Library, feed), 1, file) == 1 &&
-              fwrite(library.feed, sizeof(Feed), library.feeds, file) ==
-                  static_cast<size_t>(library.feeds) &&
-              fwrite(library.episode, sizeof(episode_t), library.episodes, file) ==
-                  static_cast<size_t>(library.episodes) &&
-              fwrite(library.media_name, media_name_size, library.episodes, file) ==
-                  static_cast<size_t>(library.episodes) &&
-              fwrite(library.transcript, sizeof(Transcript), library.episodes, file) ==
-                  static_cast<size_t>(library.episodes) &&
-              fwrite(library.episode_image, sizeof(library.episode_image[0]), library.episodes, file) ==
-                  static_cast<size_t>(library.episodes);
-    for (int i = 0; ok && i < library.episodes; ++i) {
-        const auto &description = episode_descriptions[i];
-        const uint32_t length = description.size();
-        ok = fwrite(&length, sizeof(length), 1, file) == 1 &&
-             fwrite(description.data(), 1, length, file) == length;
+    try {
+        std::unique_ptr<Snapshot> snapshot(new Snapshot);
+        snapshot->capture();
+        write_done.store(false);
+        auto *data = snapshot.release();
+        dirty = false;
+        saving = pthread_create(&writer, nullptr, write_snapshot, data) == 0;
+        if (!saving) {
+            write_snapshot(data);
+            dirty = !write_ok;
+        } else if (wait)
+            finish_save();
+    } catch (const std::bad_alloc &) {
+        // With little RAM, still persist changes without a second library copy.
+        Snapshot fallback;
+        fallback.direct = fopen(LIBRARY ".tmp", "wb");
+        if (fallback.direct) {
+            fallback.capture();
+            dirty = !commit_library(fallback.direct, fallback.ok);
+        }
     }
-    if (fclose(file) != 0)
-        ok = false;
-    if (!ok)
-        return;
-#ifdef _WIN32
-    dirty = !MoveFileExA(LIBRARY ".tmp", LIBRARY, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-#else
-    dirty = rename(LIBRARY ".tmp", LIBRARY) != 0;
-#endif
 }
 
 size_t write_response(char *data, size_t size, size_t count, void *target)
@@ -1038,8 +1115,10 @@ void merge_feed()
     feed.checked = time(nullptr);
     if (job.results[0].title[0])
         copy(feed.podcast.title, job.results[0].title);
-    if (job.results[0].image_url[0])
+    if (job.results[0].image_url[0] && strcmp(feed.podcast.image_url, job.results[0].image_url)) {
         copy(feed.podcast.image_url, job.results[0].image_url);
+        podcast_art_retry[job.id - 1] = 0;
+    }
     if (job.results[0].description[0])
         copy(feed.podcast.description, job.results[0].description);
     for (auto it = job.episodes.rbegin(); it != job.episodes.rend(); ++it) {
@@ -1067,7 +1146,10 @@ void merge_feed()
                 episode_descriptions[incoming.id - 1] = std::move(entry.description);
             }
             *existing = incoming;
-            copy(library.episode_image[incoming.id - 1], entry.image);
+            if (strcmp(library.episode_image[incoming.id - 1], entry.image)) {
+                copy(library.episode_image[incoming.id - 1], entry.image);
+                episode_art_retry[incoming.id - 1] = 0;
+            }
             auto &transcript = library.transcript[incoming.id - 1];
             if (strcmp(transcript.url, entry.transcript.url) != 0 ||
                 transcript.format != entry.transcript.format)
@@ -1165,7 +1247,7 @@ bool valid_media_name(const char *name)
            !strchr(divider + 1, '/') && !strchr(name, '\\') && !strchr(name, ':');
 }
 
-bool publish_media(const episode_t &episode, const char *source, const char *extension)
+bool reserve_media(const episode_t &episode, const char *extension, std::string &destination)
 {
     const auto *podcast = backend_podcast_by_id(episode.podcast_id);
     if (!podcast)
@@ -1184,7 +1266,7 @@ bool publish_media(const episode_t &episode, const char *source, const char *ext
     if (stat(directory.c_str(), &status) != 0 || !S_ISDIR(status.st_mode))
         return false;
 
-    std::string relative, destination;
+    std::string relative;
     for (int suffix = 1; suffix <= max_episodes + 1; ++suffix) {
         relative = folder + "/" + title;
         if (suffix > 1)
@@ -1208,7 +1290,18 @@ bool publish_media(const episode_t &episode, const char *source, const char *ext
     copy(saved_name, relative);
     dirty = true;
     next_save_attempt = 0;
-    save();
+    return true;
+}
+
+// Startup migration runs before the event loop. Normal downloads instead
+// wait for the reservation asynchronously, keeping the UI responsive.
+bool migrate_media(const episode_t &episode, const char *source, const char *extension)
+{
+    std::string destination;
+    if (!reserve_media(episode, extension, destination))
+        return false;
+    save(true);
+    auto &saved_name = library.media_name[episode.id - 1];
     if (!dirty && rename(source, destination.c_str()) == 0)
         return true;
     saved_name[0] = 0;
@@ -1256,14 +1349,20 @@ void finish_transcript()
         transcript_present[job.id - 1] = true;
 }
 
-void finish_download()
+std::string reserved_destination;
+bool publishing;
+
+void finish_download(bool reserved)
 {
     auto *episode = backend_episode_by_id(job.id);
     char part[512];
     part_path(job.id, part, sizeof(part));
     auto tagged = cover_temp_path(job.id);
     const char *source = job.tag_result.state == MediaTagState::Written ? tagged.c_str() : part;
-    bool ok = !cancelled.load() && job.ok && publish_media(*episode, source, job.extension.c_str());
+    bool ok = reserved && !cancelled.load() && rename(source, reserved_destination.c_str()) == 0;
+    if (!ok && publishing)
+        library.media_name[job.id - 1][0] = 0;
+    publishing = false;
     remove(part);
     remove(tagged.c_str());
     if (ok)
@@ -1402,7 +1501,7 @@ void backend_init(void)
         snprintf(named, sizeof(named), MEDIA "/%s", library.media_name[i]);
         if (extension && strcmp(path, named) != 0 &&
             stat(path, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
-            publish_media(episode, path, extension + 1))
+            migrate_media(episode, path, extension + 1))
             backend_episode_path(&episode, path, sizeof(path));
         if (stat(path, &info) == 0 && info.st_size > 0) {
             episode.dl = DL_DONE;
@@ -1422,6 +1521,10 @@ void backend_init(void)
 
 void backend_shutdown(void)
 {
+    if (publishing) {
+        finish_save();
+        finish_download(write_ok);
+    }
     if (running) {
         cancelled.store(true);
         pthread_join(worker, nullptr);
@@ -1438,14 +1541,30 @@ void backend_shutdown(void)
         running = false;
     }
     next_save_attempt = 0;
-    save();
+    save(true);
     if (ready)
         curl_global_cleanup();
 }
 
-void backend_poll(uint32_t)
+int backend_artwork_revision(void) { return artwork_revision; }
+
+void backend_poll(uint32_t dt_ms, bool interacting)
 {
+    static uint32_t idle_scan_ms;
+    idle_scan_ms += dt_ms;
+    if (saving && write_done.load())
+        finish_save();
+    if (publishing) {
+        if (saving)
+            return;
+        finish_download(write_ok);
+        ++revision;
+    }
     if (running && complete.load()) {
+        if (saving && job.kind == Kind::Download)
+            return;
+        if (interacting && job.kind != Kind::Search && job.kind != Kind::Releases && job.kind != Kind::Install)
+            return;
         pthread_join(worker, nullptr);
         running = false;
         switch (job.kind) {
@@ -1463,18 +1582,43 @@ void backend_poll(uint32_t)
                                       "Update failed. Check Wi-Fi and card space.";
             break;
         case Kind::UpdateTags: finish_tags(); break;
-        case Kind::Artwork: break;
+        case Kind::Artwork:
+            if (job.ok) {
+                ++artwork_revision;
+                for (int i = 0; i < library.episodes; ++i) {
+                    const auto &episode = library.episode[i];
+                    if (episode.dl == DL_DONE && !cover_checked[i] &&
+                        (job.input == library.episode_image[i] ||
+                         job.input == library.feed[episode.podcast_id - 1].podcast.image_url))
+                        cover_retry[i] = 0;
+                }
+            }
+            break;
         case Kind::Search: merge_search(); break;
         case Kind::Feed: merge_feed(); break;
-        case Kind::Download: finish_download(); break;
+        case Kind::Download:
+            ++artwork_revision;
+            if (job.ok && !cancelled.load() &&
+                reserve_media(*backend_episode_by_id(job.id), job.extension.c_str(), reserved_destination)) {
+                publishing = true;
+                save();
+                if (saving)
+                    return;
+                finish_download(!dirty);
+            } else
+                finish_download(false);
+            break;
         case Kind::Transcript:
             finish_transcript();
             std::string().swap(job.transcript_body);
             break;
         }
-        ++revision;
+        if (job.kind != Kind::Artwork && job.kind != Kind::UpdateTags)
+            ++revision;
+        idle_scan_ms = 1000;
     }
-    save();
+    if (!interacting)
+        save();
     if (running) {
         if (job.kind == Kind::Install)
             updates.percent = std::min(progress.load(), 99);
@@ -1510,6 +1654,10 @@ void backend_poll(uint32_t)
         launch(Kind::Feed, id, backend_podcast_by_id(id)->feed_url);
         return;
     }
+    if (interacting || idle_scan_ms < 500)
+        return;
+    idle_scan_ms = 0;
+    int tag_probes = 8;
     for (int i = 0; i < library.episodes; ++i) {
         auto &episode = library.episode[i];
         if (episode.dl != DL_QUEUED || time(nullptr) < retry_at[i])
@@ -1532,10 +1680,17 @@ void backend_poll(uint32_t)
         if (episode.dl != DL_DONE || (cover_checked[i] && tags_checked[i]) || now < cover_retry[i])
             continue;
         const auto *podcast = backend_podcast_by_id(episode.podcast_id);
+        if (!cover_checked[i]) {
+            if (!tag_probes)
+                break;
+            --tag_probes;
+        }
         char cover[512];
         const bool have_cover = !cover_checked[i] && backend_artwork_path(podcast, &episode, cover, sizeof(cover));
-        if (tags_checked[i] && !have_cover)
+        if (tags_checked[i] && !have_cover) {
+            cover_retry[i] = now + 300;
             continue;
+        }
         char audio[512];
         backend_episode_path(&episode, audio, sizeof(audio));
         cover_retry[i] = now + 300;
@@ -1551,12 +1706,19 @@ void backend_poll(uint32_t)
         if (launch(Kind::Transcript, episode.id, transcript.url, transcript.format))
             return;
     }
+    // Check each cached file at most once per retry interval, including hits.
+    int probes = 8;
+    auto missing = [now, &probes](const char *url, time_t &retry) {
+        if (!*url || now < retry || !probes)
+            return false;
+        --probes;
+        retry = now + 300;
+        return !cached_artwork(url, nullptr, 0);
+    };
     bool needs_cover_feed[max_feeds]{};
     for (int i = 0; i < library.feeds; ++i) {
         const auto &podcast = library.feed[i].podcast;
-        if (podcast.subscribed && podcast.image_url[0] && now >= podcast_art_retry[i] &&
-            !cached_artwork(podcast.image_url, nullptr, 0)) {
-            podcast_art_retry[i] = now + 300;
+        if (podcast.subscribed && missing(podcast.image_url, podcast_art_retry[i])) {
             if (launch(Kind::Artwork, podcast.id, podcast.image_url))
                 return;
         }
@@ -1570,14 +1732,11 @@ void backend_poll(uint32_t)
         const int feed = episode.podcast_id - 1;
         if (!cover_checked[i] && !podcast->image_url[0] && !url[0])
             needs_cover_feed[feed] = true;
-        if (podcast->image_url[0] && now >= podcast_art_retry[feed] &&
-            !cached_artwork(podcast->image_url, nullptr, 0)) {
-            podcast_art_retry[feed] = now + 300;
+        if (missing(podcast->image_url, podcast_art_retry[feed])) {
             if (launch(Kind::Artwork, podcast->id, podcast->image_url))
                 return;
         }
-        if (url[0] && now >= episode_art_retry[i] && !cached_artwork(url, nullptr, 0)) {
-            episode_art_retry[i] = now + 300;
+        if (missing(url, episode_art_retry[i])) {
             if (launch(Kind::Artwork, episode.id, url))
                 return;
         }
@@ -1603,7 +1762,15 @@ podcast_t *backend_podcast_by_id(int id) { return id > 0 ? backend_podcast_at(id
 
 episode_t *backend_episode_by_id(int id)
 {
-    return id > 0 && id <= library.episodes ? &library.episode[id - 1] : nullptr;
+    if (id <= 0 || id > library.episodes)
+        return nullptr;
+    auto &episode = library.episode[id - 1];
+    if (episode.published_at > 0) {
+        time_t now = time(nullptr);
+        if (episode.published_at < now)
+            episode.pub_days_ago = static_cast<int>((now - episode.published_at) / 86400);
+    }
+    return &episode;
 }
 
 static const int *first_episode_for(int id)
@@ -1625,6 +1792,20 @@ int backend_episode_count(int id)
     return static_cast<int>(end - first);
 }
 
+int backend_list_episodes(int id, int *ids, int capacity)
+{
+    const int *it = id ? first_episode_for(id) : episode_order;
+    int count = 0;
+    for (; it < episode_order + library.episodes && count < capacity; ++it) {
+        const auto &episode = library.episode[*it];
+        if (id && episode.podcast_id != id)
+            break;
+        if (id || episode.dl != DL_NONE)
+            ids[count++] = episode.id;
+    }
+    return count;
+}
+
 episode_t *backend_episode_at(int id, int index)
 {
     const int *first = first_episode_for(id);
@@ -1633,10 +1814,7 @@ episode_t *backend_episode_at(int id, int index)
     auto &episode = library.episode[first[index]];
     if (episode.podcast_id != id)
         return nullptr;
-    time_t now = time(nullptr);
-    if (episode.published_at > 0 && episode.published_at < now)
-        episode.pub_days_ago = static_cast<int>((now - episode.published_at) / 86400);
-    return &episode;
+    return backend_episode_by_id(episode.id);
 }
 
 void backend_request_search(const char *query)
@@ -1735,8 +1913,18 @@ void backend_toggle_download(int id)
     retry_at[id - 1] = 0;
     dirty = true;
     next_save_attempt = 0;
-    save();
     ++revision;
+}
+
+void backend_artwork_keys(const podcast_t *podcast, const episode_t *ep, char *base, char *fallback, size_t size)
+{
+    const char *image = ep ? library.episode_image[ep->id - 1] : "";
+    const char *primary = *image ? image : podcast->image_url;
+    base[0] = fallback[0] = 0;
+    if (*primary)
+        snprintf(base, size, "%s", artwork_path(primary).c_str());
+    if (*image && podcast->image_url[0] && strcmp(image, podcast->image_url))
+        snprintf(fallback, size, "%s", artwork_path(podcast->image_url).c_str());
 }
 
 bool backend_artwork_path(const podcast_t *podcast, const episode_t *episode, char *out, size_t size)

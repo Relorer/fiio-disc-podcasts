@@ -18,6 +18,7 @@ void ui_add_back_arrow(lv_obj_t *screen);
 
 void ui_create(void);
 void ui_destroy(void);
+const char *ui_screen_name(void);
 void ui_poll(uint32_t dt_ms);
 
 void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data);

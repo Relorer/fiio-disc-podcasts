@@ -60,17 +60,59 @@ static bool open_touch(const char *path)
     return opened;
 }
 
-static void read_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
-{
-    data->continue_reading = evdev_read(driver, data);
-    ui_handle_touch(driver, data);
-}
-
 static uint32_t monotonic_ms(void)
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint32_t)((uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+// Keep frame timings in RAM. Writing logs during a transition would skew them.
+typedef struct {
+    const char *from, *to;
+    uint32_t elapsed;
+} frame_sample;
+
+static frame_sample frames[64];
+static unsigned frame_count;
+static uint32_t touch_time;
+static bool touch_down;
+
+static void read_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
+{
+    data->continue_reading = evdev_read(driver, data);
+    bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+    if (pressed || touch_down)
+        touch_time = monotonic_ms();
+    touch_down = pressed;
+    ui_handle_touch(driver, data);
+}
+
+static void frame_ready(lv_disp_drv_t *display, uint32_t elapsed, uint32_t pixels_drawn)
+{
+    (void)display;
+    (void)elapsed;
+    (void)pixels_drawn;
+    static const char *previous;
+    const char *screen = ui_screen_name();
+    if (previous && screen != previous && touch_time)
+        frames[frame_count++ % 64] = (frame_sample){previous, screen, monotonic_ms() - touch_time};
+    previous = screen;
+}
+
+static void write_timings(void)
+{
+    if (!frame_count)
+        return;
+    FILE *file = fopen(APP_DATA_ROOT "/navigation.csv", "w");
+    if (!file)
+        return;
+    fprintf(file, "from,to,input_to_frame_ms\n");
+    for (unsigned i = frame_count > 64 ? frame_count - 64 : 0; i < frame_count; ++i) {
+        frame_sample *sample = &frames[i % 64];
+        fprintf(file, "%s,%s,%u\n", sample->from, sample->to, (unsigned)sample->elapsed);
+    }
+    fclose(file);
 }
 
 static int run_ui(const char *touch_path)
@@ -112,6 +154,7 @@ static int run_ui(const char *touch_path)
     lv_disp_drv_init(&display);
     display.draw_buf = &buffer;
     display.flush_cb = fbdev_flush;
+    display.monitor_cb = frame_ready;
     display.hor_res = SCREEN_SIZE;
     display.ver_res = SCREEN_SIZE;
     display.rotated = LV_DISP_ROT_180;
@@ -153,6 +196,7 @@ cleanup:
     radio_ui_close();
     key_input_close();
     ui_destroy();
+    write_timings();
     evdev_close();
     fbdev_exit();
     if (ioctl(framebuffer, FBIOPAN_DISPLAY, &original) < 0) {

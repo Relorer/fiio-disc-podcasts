@@ -26,7 +26,7 @@ const updates_t *backend_updates(void);
 void backend_check_updates(void);
 void backend_install_update(int index);
 
-#define BACKEND_MAX_EPISODES 8
+#define BACKEND_LIBRARY_LIMIT 2048
 #define BACKEND_MAX_RESULTS 16
 
 typedef enum {
@@ -71,10 +71,12 @@ void backend_request_search(const char *query);
 const char *backend_search_status(void);
 const char *backend_feed_status(int podcast_id);
 void backend_refresh_feed(int podcast_id);
+void backend_artwork_keys(const podcast_t *podcast, const episode_t *ep, char *base, char *fallback, size_t size);
 bool backend_artwork_path(const podcast_t *podcast, const episode_t *episode, char *out, size_t size);
 const char *backend_episode_description(const episode_t *episode);
 bool backend_episode_has_transcript(const episode_t *episode);
-void backend_poll(uint32_t dt_ms);
+void backend_poll(uint32_t dt_ms, bool interacting);
+int backend_artwork_revision(void);
 
 int backend_revision(void);
 
@@ -83,6 +85,8 @@ podcast_t *backend_podcast_at(int index);
 podcast_t *backend_podcast_by_id(int id);
 
 int backend_episode_count(int podcast_id);
+/* A positive ID selects a feed. Zero selects the downloads tab. */
+int backend_list_episodes(int podcast_id, int *ids, int capacity);
 episode_t *backend_episode_by_id(int episode_id);
 episode_t *backend_episode_at(int podcast_id, int index);
 
