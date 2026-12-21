@@ -1,4 +1,5 @@
 #include "radio_ui.h"
+#include "ui.h"
 #include "theme.h"
 #include "text_keyboard.h"
 
@@ -138,7 +139,7 @@ static void show_entry_state(radio_entry *entry)
 
 static void password_event(lv_event_t *event)
 {
-    if (lv_event_get_code(event) == LV_EVENT_READY) {
+    if (event && lv_event_get_code(event) == LV_EVENT_READY) {
         const char *password = lv_textarea_get_text(password_field);
         size_t length = strlen(password);
         size_t printable = 0;
@@ -460,15 +461,21 @@ static void refresh_clicked(lv_event_t *event)
         scan();
 }
 
-static void back_clicked(lv_event_t *event)
+bool radio_ui_back(void)
 {
-    (void)event;
+    if (password_screen && lv_scr_act() == password_screen) {
+        password_event(NULL);
+        return true;
+    }
+    if (!radio_screen || lv_scr_act() != radio_screen)
+        return false;
     reopen_pending = false;
     /* fiio-disc-podcasts differs from wooden_fish here: the Wi-Fi helper must keep
      * running after leaving the page, otherwise a podcast app could never
      * reach the network from the search screen. The helper is only stopped
      * by the toggle on the page or by radio_ui_close() on app exit. */
     lv_scr_load(parent_screen);
+    return true;
 }
 
 static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_coord_t x, lv_coord_t y,
@@ -499,7 +506,6 @@ static lv_obj_t *screen(void)
 static void make_screens(void)
 {
     radio_screen = screen();
-    button(radio_screen, LV_SYMBOL_LEFT, 76, 31, back_clicked, LV_EVENT_CLICKED);
     title = lv_label_create(radio_screen);
     lv_obj_set_style_text_font(title, name_font, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 38);
@@ -534,7 +540,6 @@ static void make_screens(void)
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
 
     password_screen = screen();
-    button(password_screen, LV_SYMBOL_LEFT, 76, 24, password_event, LV_EVENT_CLICKED);
     password_title = lv_label_create(password_screen);
     lv_obj_set_width(password_title, 132);
     lv_label_set_long_mode(password_title, LV_LABEL_LONG_DOT);
@@ -571,6 +576,8 @@ static void make_screens(void)
     lv_obj_set_style_text_color(connect_label, lv_color_hex(COL_INK), 0);
     lv_obj_set_style_text_font(connect_label, name_font, 0);
     lv_obj_add_event_cb(password_field, password_event, LV_EVENT_READY, NULL);
+    ui_add_back_arrow(radio_screen);
+    ui_add_back_arrow(password_screen);
     lv_obj_add_event_cb(password_field, password_changed, LV_EVENT_VALUE_CHANGED, NULL);
 }
 

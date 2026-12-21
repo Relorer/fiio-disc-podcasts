@@ -3,6 +3,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "lvgl/lvgl.h"
+
+void ui_add_back_arrow(lv_obj_t *screen);
 
 /*
  * LVGL round-screen UI of fiio-disc-podcasts (360x360).
@@ -17,8 +20,6 @@ void ui_create(void);
 void ui_destroy(void);
 void ui_poll(uint32_t dt_ms);
 
-void ui_edge_swipe_progress(unsigned distance);
-void ui_edge_swipe_release(bool activate);
-
+void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data);
 
 #endif

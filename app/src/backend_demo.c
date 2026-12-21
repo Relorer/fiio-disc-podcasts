@@ -11,10 +11,10 @@
 static podcast_t podcasts[] = {
     {
         .id = 1,
-        .title = "История за 60 секунд",
-        .author = "Медиа Проект",
-        .description = "Короткие истории о важных событиях: от Древнего Рима до XX века.",
-        .keywords = "history istoriya история",
+        .title = "History in Minutes",
+        .author = "History Desk",
+        .description = "Short stories from ancient Rome to the twentieth century.",
+        .keywords = "history rome",
         .feed_url = "https://example.invalid/history.xml",
         .image_url = "",
         .color = 0xFF7A59,
@@ -22,10 +22,10 @@ static podcast_t podcasts[] = {
     },
     {
         .id = 2,
-        .title = "Технологии без воды",
-        .author = "Код и смысл",
-        .description = "Объясняем, как устроены гаджеты, сети и искусственный интеллект.",
-        .keywords = "tech technology технологии",
+        .title = "Tech Explained",
+        .author = "Code and Context",
+        .description = "How gadgets, networks and artificial intelligence work.",
+        .keywords = "tech technology",
         .feed_url = "https://example.invalid/tech.xml",
         .image_url = "",
         .color = 0x5FD3C4,
@@ -33,10 +33,10 @@ static podcast_t podcasts[] = {
     },
     {
         .id = 3,
-        .title = "Наука на пальцах",
-        .author = "Лаборатория 42",
-        .description = "Наука для тех, у кого мало времени.",
-        .keywords = "science наука",
+        .title = "Science in Brief",
+        .author = "Lab 42",
+        .description = "Big questions in short episodes.",
+        .keywords = "science",
         .feed_url = "https://example.invalid/science.xml",
         .image_url = "",
         .color = 0x7C9CFF,
@@ -44,10 +44,10 @@ static podcast_t podcasts[] = {
     },
     {
         .id = 4,
-        .title = "Кино и смысл",
-        .author = "Кадр за кадром",
-        .description = "Разбираем фильмы, которые стоит пересмотреть.",
-        .keywords = "cinema movie кино",
+        .title = "Film Notes",
+        .author = "Frame by Frame",
+        .description = "A closer look at films worth watching again.",
+        .keywords = "cinema movie",
         .feed_url = "https://example.invalid/cinema.xml",
         .image_url = "",
         .color = 0xF2C14E,
@@ -56,40 +56,40 @@ static podcast_t podcasts[] = {
 };
 
 static episode_t episodes[] = {
-    {.id = 101, .podcast_id = 1, .title = "Почему пал Древний Рим?",
-     .description = "Кризис III века, инфляция и армия: три причины, которые объясняют всё.",
+    {.id = 101, .podcast_id = 1, .title = "Why Did Rome Fall?",
+     .description = "A crisis of leadership, inflation and the cost of defending Rome.",
      .enclosure_url = "https://example.invalid/history/101.mp3", .duration_s = 760,
      .pub_days_ago = 2, .dl = DL_DONE, .progress = 100, .progress_f = 100.0f},
-    {.id = 102, .podcast_id = 1, .title = "Загадка библиотеки Ивана Грозного",
-     .description = "Что на самом деле случилось с собранием книг первого русского царя.",
+    {.id = 102, .podcast_id = 1, .title = "The Lost Library",
+     .description = "What happened to the books collected by Ivan the Terrible?",
      .enclosure_url = "https://example.invalid/history/102.mp3", .duration_s = 920,
      .pub_days_ago = 9, .dl = DL_NONE},
-    {.id = 103, .podcast_id = 1, .title = "Полёт «Вояджера»: 45 лет в пути",
-     .description = "Как два аппарата из 1977 года до сих пор работают в межзвёздном пространстве.",
+    {.id = 103, .podcast_id = 1, .title = "Voyager at 45",
+     .description = "How two spacecraft launched in 1977 keep working in interstellar space.",
      .enclosure_url = "https://example.invalid/history/103.mp3", .duration_s = 640,
      .pub_days_ago = 16, .dl = DL_NONE},
-    {.id = 201, .podcast_id = 2, .title = "Почему Wi-Fi 7 быстрее?",
-     .description = "MLO, 320 МГц и 4K-QAM простыми словами.",
+    {.id = 201, .podcast_id = 2, .title = "Why Is Wi-Fi 7 Faster?",
+     .description = "Multi-link operation, wider channels and 4K-QAM explained.",
      .enclosure_url = "https://example.invalid/tech/201.mp3", .duration_s = 1080,
      .pub_days_ago = 1, .dl = DL_NONE},
-    {.id = 202, .podcast_id = 2, .title = "Как работает TLS простыми словами",
-     .description = "Сертификаты, рукопожатие и немного математики.",
+    {.id = 202, .podcast_id = 2, .title = "How TLS Works",
+     .description = "Certificates, handshakes and a little math.",
      .enclosure_url = "https://example.invalid/tech/202.mp3", .duration_s = 1320,
      .pub_days_ago = 8, .dl = DL_NONE},
-    {.id = 301, .podcast_id = 3, .title = "Что такое время?",
-     .description = "От секунды СИ до гравитационного замедления времени.",
+    {.id = 301, .podcast_id = 3, .title = "What Is Time?",
+     .description = "From the SI second to gravitational time dilation.",
      .enclosure_url = "https://example.invalid/science/301.mp3", .duration_s = 1140,
      .pub_days_ago = 3, .dl = DL_NONE},
-    {.id = 302, .podcast_id = 3, .title = "Откуда взялся кислород",
-     .description = "Великая кислородная катастрофа и её последствия.",
+    {.id = 302, .podcast_id = 3, .title = "Where Did Oxygen Come From?",
+     .description = "The Great Oxidation Event.",
      .enclosure_url = "https://example.invalid/science/302.mp3", .duration_s = 890,
      .pub_days_ago = 11, .dl = DL_NONE},
-    {.id = 401, .podcast_id = 4, .title = "Почему «Матрица» всё ещё актуальна",
-     .description = "Смотрим на фильм 1999 года глазами 2026-го.",
+    {.id = 401, .podcast_id = 4, .title = "Revisiting The Matrix",
+     .description = "A fresh look at the 1999 film.",
      .enclosure_url = "https://example.invalid/cinema/401.mp3", .duration_s = 1560,
      .pub_days_ago = 4, .dl = DL_NONE},
-    {.id = 402, .podcast_id = 4, .title = "Цвет в фильмах Уэса Андерсона",
-     .description = "Как палитра становится частью драматургии.",
+    {.id = 402, .podcast_id = 4, .title = "Wes Anderson in Color",
+     .description = "How a color palette can tell a story.",
      .enclosure_url = "https://example.invalid/cinema/402.mp3", .duration_s = 1010,
      .pub_days_ago = 13, .dl = DL_NONE},
 };
@@ -300,12 +300,25 @@ bool backend_artwork_path(const podcast_t *podcast, const episode_t *episode, ch
 
 const char *backend_episode_description(const episode_t *episode)
 {
+    if (episode && episode->id == 101)
+        return "Why did Rome lose its western provinces? We look at three turning points.\n\n"
+               "00:00  Who chose the emperors during the crisis of the third century?\n\n"
+               "03:20  What does the silver content of Roman coins tell us about inflation?\n\n"
+               "08:40  How much did it cost to defend the frontiers?\n\n"
+               "11:30  What survived the fall of Rome in 476?";
     return episode ? episode->description : "";
 }
 
 const updates_t *backend_updates(void)
 {
-    static const updates_t demo = {.status = "Updates unavailable in demo"};
+    static const updates_t demo = {
+        .items = {
+            {.tag = "v" APP_VERSION, .notes = "Improved navigation and search."},
+            {.tag = "v1.0.2", .notes = "Wi-Fi updates and version history."},
+            {.tag = "v1.0.1", .notes = "Updated Podcasts icon."}
+        },
+        .count = 3
+    };
     return &demo;
 }
 void backend_check_updates(void) {}

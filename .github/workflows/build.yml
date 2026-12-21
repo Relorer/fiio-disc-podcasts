@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/cache@v4
         with:
@@ -64,7 +66,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^)
+          git log --no-merges --format='- %s' "$previous..HEAD" > "$RUNNER_TEMP/changes.md"
           gh release create "$GITHUB_REF_NAME" "$GITHUB_WORKSPACE/fiio-disc-podcasts.zip" \
             "$GITHUB_WORKSPACE/podcasts-fw273-v1.bin" \
             --title "fiio-disc-podcasts $GITHUB_REF_NAME" \
-            --verify-tag --notes "Firmware 2.73 package. Download the ZIP and follow the installation steps in the README."
+            --verify-tag --notes-file "$RUNNER_TEMP/changes.md"

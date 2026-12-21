@@ -43,6 +43,14 @@ Push a version tag matching `v*` to GitHub. The Build workflow packages the app 
 
 Install the first update-capable ZIP manually. Tap the vertical version on the right of the library, select a release and tap Install. Close and reopen Podcasts when installation finishes. Keep the card inserted and allow room for both the new executable and a backup.
 
-Use stable tags such as `v1.0.3`. CI embeds the tag and uploads `podcasts-fw273-v1.bin` alongside the ZIP. The device reads public GitHub releases over HTTPS and checks the asset size and GitHub SHA-256 digest. Only newer stable releases with a compatible asset can be installed. The device replaces only the executable. If a release requires new libraries, scripts or other files, change the asset name in CI so older clients require a manual ZIP installation.
+Use stable tags such as `v1.0.3`. Release notes list non-merge commit subjects since the previous version tag, so write subjects that describe the changes to users. CI embeds the tag and uploads `podcasts-fw273-v1.bin` alongside the ZIP. The device reads public GitHub releases over HTTPS and checks the asset size and GitHub SHA-256 digest. Only newer stable releases with a compatible asset can be installed. The device replaces only the executable. If a release requires new libraries, scripts or other files, change the asset name in CI so older clients require a manual ZIP installation.
 
 For manual recovery, close the app and restore `apps/fiio-disc-podcasts/fiio-disc-podcasts.bak` under the original executable name, or reinstall the ZIP while preserving `data`.
+
+## Windows LVGL preview
+
+From the repository root run `.\preview.ps1` in PowerShell. The local SDK must include the LVGL and FreeType sources. Use 64-bit Python 3.10+ with Tk, Pillow 10+ and MSYS2 UCRT64 GCC. Set `PREVIEW_CC` to an alternate GCC executable if needed. The preview prefers the local firmware font and falls back to Segoe UI. Override it with `PODCASTS_PREVIEW_FONT`.
+
+- Click, drag, scroll with the wheel or swipe from the left edge. Keys 1–3 change zoom. F12 saves a transparent 360×360 PNG in `preview`. Escape closes the preview.
+- Changes to UI sources, demo data or app headers restart the preview at the home screen. Use `.\preview.ps1 -NoWatch -Scale 1` to disable watching.
+- Run `.\preview.ps1 -Screenshots` to regenerate the eight English app screenshots in `preview/` as lossless WebP files without opening a window. The device photo and stock player screenshots are preserved. The preview uses demo subscriptions, simulated downloads, battery and Wi-Fi. It does not install updates or access the player's storage.

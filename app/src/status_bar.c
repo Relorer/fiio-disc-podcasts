@@ -21,6 +21,10 @@ static uint32_t battery_updated_at;
 /* 电量计只有 capacity，没有 status 节点。原厂界面把 current_now 大于 0 当作正在充电。 */
 static int read_battery_percent(bool *charging)
 {
+#ifdef _WIN32
+    *charging = false;
+    return 82;
+#else
     int percent = -1;
     long current = 0;
     FILE *file = fopen(BATTERY_SYSFS "/capacity", "r");
@@ -37,6 +41,7 @@ static int read_battery_percent(bool *charging)
     }
     *charging = current > 0;
     return percent;
+#endif
 }
 
 static const char *battery_glyph(int percent)

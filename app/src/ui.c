@@ -16,8 +16,6 @@
 
 #include "theme.h"
 
-#define FONT_PATH "/usr/project/config/fonts/SourceHanSans-Regular.ttc"
-
 typedef enum {
     SCR_HOME = 0,
     SCR_PODCAST,
@@ -155,10 +153,15 @@ static lv_font_t *load_ft(const char *path, uint16_t px)
 
 static void init_fonts(void)
 {
-    if (access(FONT_PATH, R_OK) == 0) {
-        owned_fonts[0] = load_ft(FONT_PATH, 14);
-        owned_fonts[1] = load_ft(FONT_PATH, 17);
-        owned_fonts[2] = load_ft(FONT_PATH, 20);
+#ifdef _WIN32
+    const char *path = getenv("PODCASTS_PREVIEW_FONT");
+#else
+    const char *path = "/usr/project/config/fonts/SourceHanSans-Regular.ttc";
+#endif
+    if (path && access(path, R_OK) == 0) {
+        owned_fonts[0] = load_ft(path, 14);
+        owned_fonts[1] = load_ft(path, 17);
+        owned_fonts[2] = load_ft(path, 20);
         for (int i = 0; i < 3; ++i)
             if (owned_fonts[i])
                 owned_fonts[i]->fallback = &lv_font_montserrat_20;
@@ -584,9 +587,8 @@ static void updates_open(lv_event_t *e)
     if (!updates_screen) {
         updates_screen = new_screen();
         make_title(updates_screen, "Updates");
-        make_icon_button(updates_screen, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, updates_back, NULL);
-        make_icon_button(updates_screen, LV_SYMBOL_REFRESH, 250, 30, 40, COL_TEXT, updates_open, NULL);
         updates_list = make_list(updates_screen, 55, 80, 250);
+        ui_add_back_arrow(updates_screen);
     }
     release_index = -1;
     redraw_updates = true;
@@ -642,10 +644,12 @@ static void render_updates(void)
     for (int i = 0; i < u->count; ++i) {
         const release_t *r = &u->items[i];
         lv_obj_t *row = make_row(updates_list, 50, release_clicked, (void *)(intptr_t)i);
-        char title[64];
-        snprintf(title, sizeof(title), "%s%s", r->tag, r->available ? "   Update" :
-                 !strcmp(r->tag, "v" APP_VERSION) ? "   Installed" : "");
-        lv_obj_center(make_label(row, title, font_body, r->available ? COL_ACCENT : COL_TEXT, 0, 0, 0));
+        lv_obj_center(make_label(row, r->tag, font_body, r->available ? COL_ACCENT : COL_TEXT, 0, 0, 0));
+        if (r->available || !strcmp(r->tag, "v" APP_VERSION)) {
+            lv_obj_t *mark = make_label(row, r->available ? LV_SYMBOL_DOWNLOAD : LV_SYMBOL_OK,
+                                        &lv_font_montserrat_14, r->available ? COL_ACCENT : COL_EDGE, 0, 0, 0);
+            lv_obj_align(mark, LV_ALIGN_RIGHT_MID, -16, 0);
+        }
     }
 }
 
@@ -670,9 +674,7 @@ static void podcast_open(int podcast_id, bool from_search)
 
 static void search_show(void)
 {
-    lv_obj_add_flag(search_keys.matrix, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(search_button, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(search_results, LV_OBJ_FLAG_HIDDEN);
+    search_show_keyboard(false);
     lv_textarea_set_cursor_pos(search_field, LV_TEXTAREA_CURSOR_LAST);
     render_search_results(lv_textarea_get_text(search_field));
     current = SCR_SEARCH;
@@ -874,6 +876,59 @@ static void podcast_back_clicked(lv_event_t *e)
     }
 }
 
+// Rotate the rendered line in memory, even on displays without layer transforms.
+static void draw_vertical(lv_obj_t *canvas, lv_color_t *rotated, int width, int height,
+                          const char *text, uint32_t fg, uint32_t bg)
+{
+    const lv_font_t *font = &lv_font_montserrat_14;
+    lv_color_t *line = lv_mem_alloc(width * height * sizeof(*line));
+    if (!line)
+        return;
+    lv_canvas_set_buffer(canvas, line, width, height, LV_IMG_CF_TRUE_COLOR);
+    lv_canvas_fill_bg(canvas, lv_color_hex(bg), LV_OPA_COVER);
+    lv_draw_label_dsc_t style;
+    lv_draw_label_dsc_init(&style);
+    style.font = font;
+    style.color = lv_color_hex(fg);
+    style.align = LV_TEXT_ALIGN_CENTER;
+    lv_canvas_draw_text(canvas, 0, (height - font->line_height) / 2, width, &style, text);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            rotated[x * height + (height - 1 - y)] = line[y * width + x];
+    lv_canvas_set_buffer(canvas, rotated, height, width, LV_IMG_CF_TRUE_COLOR);
+    lv_mem_free(line);
+}
+
+static void draw_version(bool highlight)
+{
+    enum { height = 20, max_width = 16 * sizeof(APP_VERSION) };
+    static lv_color_t rotated[max_width * height];
+    static int previous = -1;
+    if (previous == highlight && lv_canvas_get_img(version_label)->data == (uint8_t *)rotated)
+        return;
+    int width = lv_txt_get_width(APP_VERSION, sizeof(APP_VERSION) - 1, &lv_font_montserrat_14,
+                                 0, LV_TEXT_FLAG_NONE) + 4;
+    if (width <= max_width) {
+        draw_vertical(version_label, rotated, width, height, APP_VERSION,
+                      highlight ? COL_ACCENT : COL_EDGE, COL_BG);
+        previous = highlight;
+    }
+}
+
+static void draw_subscription(bool subscribed)
+{
+    enum { width = 96, height = 18 };
+    static lv_color_t rotated[width * height];
+    static int previous = -1;
+    if (previous == subscribed && lv_canvas_get_img(podcast_sub_lbl)->data == (uint8_t *)rotated)
+        return;
+    draw_vertical(podcast_sub_lbl, rotated, width, height,
+                  subscribed ? "Subscribed" : "Subscribe",
+                  subscribed ? COL_EDGE : COL_ACCENT, COL_BG);
+    lv_obj_center(podcast_sub_lbl);
+    previous = subscribed;
+}
+
 static void podcast_subscribe_clicked(lv_event_t *e)
 {
     (void)e;
@@ -955,12 +1010,7 @@ static void render_podcast(void)
     snprintf(sub, sizeof(sub), "%s · %d episodes", p->author, backend_episode_count(p->id));
     lv_label_set_text(podcast_author, sub);
 
-    bool subscribed = p->subscribed;
-    lv_obj_set_style_bg_color(podcast_sub_btn, lv_color_hex(subscribed ? COL_CARD_HI : COL_ACCENT), 0);
-    lv_obj_set_style_bg_color(podcast_sub_btn, lv_color_hex(subscribed ? COL_STROKE : COL_ACCENT_HI),
-                              LV_STATE_PRESSED);
-    lv_label_set_text(podcast_sub_lbl, subscribed ? "Subscribed" : "Subscribe");
-    lv_obj_set_style_text_color(podcast_sub_lbl, lv_color_hex(subscribed ? COL_ACCENT : COL_INK), 0);
+    draw_subscription(p->subscribed);
 
     lv_obj_clean(podcast_list);
     ep_meta_count = 0;
@@ -1083,21 +1133,13 @@ static void search_field_ready(lv_event_t *e)
 static void search_field_cancel(lv_event_t *e)
 {
     (void)e;
-    lv_obj_add_flag(search_keys.matrix, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(search_results, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(search_button, LV_OBJ_FLAG_HIDDEN);
+    search_show_keyboard(false);
 }
 
 static void search_button_clicked(lv_event_t *e)
 {
     (void)e;
     search_run();
-}
-
-static void search_back_clicked(lv_event_t *e)
-{
-    (void)e;
-    home_show();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1133,8 +1175,11 @@ static void hide_edge(lv_anim_t *animation)
     lv_obj_add_flag(exit_edge, LV_OBJ_FLAG_HIDDEN);
 }
 
-void ui_edge_swipe_progress(unsigned distance)
+static void ui_edge_swipe_progress(unsigned distance)
 {
+    // Only the home exit gesture needs the large animated overlay.
+    if (lv_scr_act() != home_screen || (!distance && !edge_pull))
+        return;
     lv_anim_del(exit_edge, set_edge_pull);
     if (!distance) {
         set_edge_pull(exit_edge, 0);
@@ -1146,25 +1191,60 @@ void ui_edge_swipe_progress(unsigned distance)
     lv_obj_clear_flag(exit_edge, LV_OBJ_FLAG_HIDDEN);
 }
 
-void ui_edge_swipe_release(bool activate)
+static void navigate_back(lv_event_t *event)
 {
-    if (activate) {
-        if (!lv_obj_has_flag(exit_shade, LV_OBJ_FLAG_HIDDEN))
-            cancel_exit(NULL);
-        else if (current == SCR_UPDATES)
-            updates_back(NULL);
-        else if (current == SCR_EPISODE)
-            episode_back_clicked(NULL);
-        else if (current == SCR_PODCAST)
-            podcast_back_clicked(NULL);
-        else if (current == SCR_SEARCH) {
-            if (lv_obj_has_flag(search_keys.matrix, LV_OBJ_FLAG_HIDDEN))
-                search_back_clicked(NULL);
-            else
-                search_field_cancel(NULL);
-        } else
-            lv_obj_clear_flag(exit_shade, LV_OBJ_FLAG_HIDDEN);
-    }
+    (void)event;
+    if (!lv_obj_has_flag(exit_shade, LV_OBJ_FLAG_HIDDEN))
+        cancel_exit(NULL);
+    else if (radio_ui_back())
+        return;
+    else if (current == SCR_UPDATES)
+        updates_back(NULL);
+    else if (current == SCR_EPISODE)
+        episode_back_clicked(NULL);
+    else if (current == SCR_PODCAST)
+        podcast_back_clicked(NULL);
+    else if (current == SCR_SEARCH) {
+        if (lv_obj_has_flag(search_keys.matrix, LV_OBJ_FLAG_HIDDEN) || !lv_textarea_get_text(search_field)[0])
+            home_show();
+        else
+            search_field_cancel(NULL);
+    } else
+        lv_obj_clear_flag(exit_shade, LV_OBJ_FLAG_HIDDEN);
+}
+
+static bool ui_back_on_swipe(void)
+{
+    if (lv_scr_act() == home_screen)
+        return false;
+    navigate_back(NULL);
+    return true;
+}
+
+void ui_add_back_arrow(lv_obj_t *screen)
+{
+    static const lv_point_t arrow[] = {
+        {3, 0}, {0, 17}, {3, 34}
+    };
+    lv_obj_t *hit = lv_obj_create(screen);
+    lv_obj_remove_style_all(hit);
+    lv_obj_set_size(hit, 25, 82);
+    lv_obj_align(hit, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_clear_flag(hit, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(hit, navigate_back, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *line = lv_line_create(hit);
+    lv_line_set_points(line, arrow, sizeof(arrow) / sizeof(arrow[0]));
+    lv_obj_set_pos(line, 7, 24);
+    lv_obj_set_style_line_width(line, 2, 0);
+    lv_obj_set_style_line_rounded(line, true, 0);
+    lv_obj_set_style_line_color(line, lv_color_hex(COL_EDGE), 0);
+    lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void ui_edge_swipe_release(bool activate)
+{
+    if (activate)
+        navigate_back(NULL);
     if (!edge_pull)
         return;
 
@@ -1177,6 +1257,65 @@ void ui_edge_swipe_release(bool activate)
     lv_anim_set_path_cb(&animation, lv_anim_path_overshoot);
     lv_anim_set_ready_cb(&animation, hide_edge);
     lv_anim_start(&animation);
+}
+
+void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
+{
+    enum {
+        screen_size = 360,
+        EDGE_WIDTH = 25,
+        BACK_SWIPE = 48,
+        EXIT_SWIPE = 76,
+        MAX_VERTICAL_DRIFT = 32,
+    };
+    static bool pressed;
+    static bool from_edge, consumed;
+    static lv_point_t start;
+
+    lv_point_t point = data->point;
+
+    /* LVGL rotates the raw coordinates after this callback. */
+    if (driver->disp->driver->rotated == LV_DISP_ROT_180) {
+        point.x = screen_size - 1 - point.x;
+        point.y = screen_size - 1 - point.y;
+    }
+
+    if (data->state == LV_INDEV_STATE_PRESSED) {
+        if (!pressed) {
+            start = point;
+            int x = point.x - screen_size / 2;
+            int y = point.y - screen_size / 2;
+            int inner_radius = screen_size / 2 - EDGE_WIDTH;
+            from_edge = x < -screen_size / 3 &&
+                        x * x + y * y >= inner_radius * inner_radius;
+        } else if (abs(point.y - start.y) > MAX_VERTICAL_DRIFT) {
+            from_edge = false;
+        }
+        int distance = point.x - start.x;
+        if (from_edge && !consumed && distance > 8)
+            lv_indev_wait_release(lv_indev_get_act());
+        if (!consumed && from_edge && distance >= BACK_SWIPE && ui_back_on_swipe()) {
+            consumed = true;
+        } else if (!consumed && from_edge && distance > 0) {
+            ui_edge_swipe_progress((unsigned)distance);
+        } else if (pressed && !consumed) {
+            ui_edge_swipe_progress(0);
+        }
+        pressed = true;
+    } else {
+        if (pressed && !consumed) {
+            int distance = point.x - start.x;
+            bool valid = from_edge && abs(point.y - start.y) <= MAX_VERTICAL_DRIFT;
+            if (valid && distance >= BACK_SWIPE)
+                lv_indev_wait_release(lv_indev_get_act());
+            bool went_back = valid && distance >= BACK_SWIPE && ui_back_on_swipe();
+            if (!went_back)
+                ui_edge_swipe_release(valid && distance >= EXIT_SWIPE);
+        }
+        consumed = false;
+        pressed = false;
+        from_edge = false;
+    }
 }
 
 /* Pill button for the exit dialog. Takes explicit pressed colors so the
@@ -1282,37 +1421,6 @@ static void update_home_wifi(void)
     }
 }
 
-static void draw_version(bool highlight)
-{
-    // Rotate the rendered line in memory, even on displays without layer transforms.
-    enum { height = 20, max_width = 16 * sizeof(APP_VERSION) };
-    static lv_color_t rotated[max_width * height];
-    static int previous = -1;
-    if (previous == highlight && lv_canvas_get_img(version_label)->data == (uint8_t *)rotated)
-        return;
-
-    const lv_font_t *font = &lv_font_montserrat_14;
-    int width = lv_txt_get_width(APP_VERSION, sizeof(APP_VERSION) - 1, font, 0, LV_TEXT_FLAG_NONE) + 4;
-    if (width > max_width)
-        return;
-    lv_color_t *line = lv_mem_alloc(width * height * sizeof(*line));
-    if (!line)
-        return;
-    lv_canvas_set_buffer(version_label, line, width, height, LV_IMG_CF_TRUE_COLOR);
-    lv_canvas_fill_bg(version_label, lv_color_hex(COL_BG), LV_OPA_COVER);
-    lv_draw_label_dsc_t style;
-    lv_draw_label_dsc_init(&style);
-    style.font = font;
-    style.color = lv_color_hex(highlight ? COL_ACCENT : 0x8B9DB2);
-    lv_canvas_draw_text(version_label, 2, (height - font->line_height) / 2, width - 2, &style, APP_VERSION);
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            rotated[x * height + (height - 1 - y)] = line[y * width + x];
-    lv_canvas_set_buffer(version_label, rotated, height, width, LV_IMG_CF_TRUE_COLOR);
-    lv_mem_free(line);
-    previous = highlight;
-}
-
 static void build_home_screen(void)
 {
     home_screen = new_screen();
@@ -1356,30 +1464,51 @@ static void build_home_screen(void)
 
 }
 
+static lv_obj_t *make_search_field(lv_obj_t *parent, const char *placeholder, uint32_t limit)
+{
+    lv_obj_t *field = lv_textarea_create(parent);
+    lv_obj_set_size(field, 220, 42);
+    lv_obj_align(field, LV_ALIGN_TOP_MID, 0, 38);
+    lv_textarea_set_one_line(field, true);
+    lv_textarea_set_max_length(field, limit);
+    lv_textarea_set_placeholder_text(field, placeholder);
+    lv_obj_set_style_radius(field, 20, 0);
+    lv_obj_set_style_bg_color(field, lv_color_hex(COL_CARD), 0);
+    lv_obj_set_style_bg_opa(field, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(field, 1, 0);
+    lv_obj_set_style_border_color(field, lv_color_hex(COL_STROKE), 0);
+    lv_obj_set_style_border_color(field, lv_color_hex(COL_ACCENT), LV_STATE_FOCUSED);
+    lv_obj_set_style_pad_hor(field, 16, 0);
+    lv_obj_set_style_pad_ver(field, 9, 0);
+    lv_obj_set_style_text_font(field, font_body, 0);
+    lv_obj_set_style_text_color(field, lv_color_hex(COL_TEXT), 0);
+    lv_obj_set_style_text_color(field, lv_color_hex(COL_MUTED), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_border_color(field, lv_color_white(), LV_PART_CURSOR);
+    lv_obj_set_style_border_side(field, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_border_width(field, 2, LV_PART_CURSOR);
+    lv_obj_set_style_bg_opa(field, LV_OPA_TRANSP, LV_PART_CURSOR);
+    return field;
+}
+
 static void build_podcast_screen(void)
 {
     podcast_screen = new_screen();
-    make_icon_button(podcast_screen, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, podcast_back_clicked, NULL);
     podcast_title = make_title(podcast_screen, "");
-    lv_obj_set_width(podcast_title, 186);
-    lv_obj_set_style_text_align(podcast_title, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_align(podcast_title, LV_ALIGN_TOP_LEFT, 120, 40);
-    podcast_author = make_label(podcast_screen, "", font_small, COL_MUTED, 48, 80, 118);
-    make_search_icon(podcast_screen, 168, 71, 38, podcast_filter_open);
+    lv_obj_set_width(podcast_title, 206);
+    lv_obj_align(podcast_title, LV_ALIGN_TOP_MID, -15, 42);
+    podcast_author = make_label(podcast_screen, "", font_small, COL_MUTED, 62, 73, 206);
+    lv_obj_set_style_text_align(podcast_author, LV_TEXT_ALIGN_CENTER, 0);
+    make_search_icon(podcast_screen, 273, 57, 36, podcast_filter_open);
 
+    podcast_list = make_list(podcast_screen, 33, 105, 286);
     podcast_sub_btn = lv_btn_create(podcast_screen);
-    lv_obj_set_size(podcast_sub_btn, 108, 34);
-    lv_obj_set_pos(podcast_sub_btn, 212, 73);
-    lv_obj_set_style_radius(podcast_sub_btn, 15, 0);
-    lv_obj_set_style_shadow_width(podcast_sub_btn, 0, 0);
-    lv_obj_set_style_pad_all(podcast_sub_btn, 0, 0);
-    podcast_sub_lbl = lv_label_create(podcast_sub_btn);
-    lv_label_set_text(podcast_sub_lbl, "Subscribe");
-    lv_obj_set_style_text_font(podcast_sub_lbl, font_small, 0);
-    lv_obj_center(podcast_sub_lbl);
+    lv_obj_remove_style_all(podcast_sub_btn);
+    lv_obj_set_size(podcast_sub_btn, 24, 108);
+    lv_obj_align(podcast_sub_btn, LV_ALIGN_RIGHT_MID, -1, 0);
+    lv_obj_set_ext_click_area(podcast_sub_btn, 16);
+    podcast_sub_lbl = lv_canvas_create(podcast_sub_btn);
+    lv_obj_clear_flag(podcast_sub_lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(podcast_sub_btn, podcast_subscribe_clicked, LV_EVENT_CLICKED, NULL);
-
-    podcast_list = make_list(podcast_screen, 37, 115, 286);
 
     podcast_filter_overlay = lv_obj_create(podcast_screen);
     lv_obj_remove_style_all(podcast_filter_overlay);
@@ -1387,15 +1516,8 @@ static void build_podcast_screen(void)
     lv_obj_set_style_bg_color(podcast_filter_overlay, lv_color_hex(COL_BG), 0);
     lv_obj_set_style_bg_opa(podcast_filter_overlay, LV_OPA_COVER, 0);
     lv_obj_clear_flag(podcast_filter_overlay, LV_OBJ_FLAG_SCROLLABLE);
-    make_icon_button(podcast_filter_overlay, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, podcast_filter_cancel, NULL);
 
-    podcast_filter_field = lv_textarea_create(podcast_filter_overlay);
-    lv_obj_set_size(podcast_filter_field, 176, 42);
-    lv_obj_set_pos(podcast_filter_field, 115, 35);
-    lv_textarea_set_one_line(podcast_filter_field, true);
-    lv_textarea_set_max_length(podcast_filter_field, 63);
-    lv_textarea_set_placeholder_text(podcast_filter_field, "Find episodes");
-    lv_obj_set_style_text_font(podcast_filter_field, font_body, 0);
+    podcast_filter_field = make_search_field(podcast_filter_overlay, "Find episodes", 63);
     lv_obj_add_event_cb(podcast_filter_field, podcast_filter_apply, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(podcast_filter_field, podcast_filter_cancel, LV_EVENT_CANCEL, NULL);
     text_keyboard_create(&podcast_filter_keys, podcast_filter_overlay, podcast_filter_field, font_body, true);
@@ -1404,14 +1526,17 @@ static void build_podcast_screen(void)
     lv_obj_t *apply = make_round_button(podcast_filter_overlay, "Search", 0, 0, 154, 42, font_body,
                                         COL_INK, COL_ACCENT, podcast_filter_apply, NULL);
     lv_obj_align(apply, LV_ALIGN_TOP_MID, 0, 273);
+    ui_add_back_arrow(podcast_screen);
     lv_obj_add_flag(podcast_filter_overlay, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void build_episode_screen(void)
 {
     episode_screen = new_screen();
-    make_icon_button(episode_screen, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, episode_back_clicked, NULL);
-    episode_list = make_list(episode_screen, 43, 82, 274);
+    episode_list = make_list(episode_screen, 43, 30, 274);
+    // Initial inset scrolls away with the title on the round display.
+    lv_obj_set_style_pad_top(episode_list, 42, 0);
+    ui_add_back_arrow(episode_screen);
     lv_obj_set_style_pad_row(episode_list, 12, 0);
 
     episode_title = make_label(episode_list, "", font_title, COL_TEXT, 0, 0, 0);
@@ -1423,24 +1548,7 @@ static void build_episode_screen(void)
 static void build_search_screen(void)
 {
     search_screen = new_screen();
-    make_icon_button(search_screen, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, search_back_clicked, NULL);
-    search_field = lv_textarea_create(search_screen);
-    lv_obj_set_size(search_field, 176, 42);
-    lv_obj_set_pos(search_field, 115, 35);
-    lv_textarea_set_one_line(search_field, true);
-    lv_textarea_set_max_length(search_field, 255);
-    lv_textarea_set_placeholder_text(search_field, "Title or RSS URL");
-    lv_obj_set_style_radius(search_field, 20, 0);
-    lv_obj_set_style_bg_color(search_field, lv_color_hex(COL_CARD), 0);
-    lv_obj_set_style_bg_opa(search_field, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(search_field, 1, 0);
-    lv_obj_set_style_border_color(search_field, lv_color_hex(COL_STROKE), 0);
-    lv_obj_set_style_border_color(search_field, lv_color_hex(COL_ACCENT), LV_STATE_FOCUSED);
-    lv_obj_set_style_pad_hor(search_field, 16, 0);
-    lv_obj_set_style_pad_ver(search_field, 9, 0);
-    lv_obj_set_style_text_font(search_field, font_body, 0);
-    lv_obj_set_style_text_color(search_field, lv_color_hex(COL_TEXT), 0);
-    lv_obj_set_style_text_color(search_field, lv_color_hex(COL_MUTED), LV_PART_TEXTAREA_PLACEHOLDER);
+    search_field = make_search_field(search_screen, "Title or RSS URL", 255);
     lv_obj_add_event_cb(search_field, search_field_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(search_field, search_field_ready, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(search_field, search_field_cancel, LV_EVENT_CANCEL, NULL);
@@ -1454,6 +1562,7 @@ static void build_search_screen(void)
     search_button = make_round_button(search_screen, "Search", 0, 0, 154, 42, font_body, COL_INK,
                                       COL_ACCENT, search_button_clicked, NULL);
     lv_obj_align(search_button, LV_ALIGN_TOP_MID, 0, 273);
+    ui_add_back_arrow(search_screen);
     lv_obj_add_flag(search_button, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -1493,7 +1602,11 @@ void ui_destroy(void)
 
 static void refresh_dynamic_rows(void)
 {
-    for (int i = 0; i < ep_meta_count; ++i) {
+    static uint32_t last_update;
+    if (lv_tick_elaps(last_update) < 150)
+        return;
+    last_update = lv_tick_get();
+    for (int i = 0; current == SCR_PODCAST && i < ep_meta_count; ++i) {
         episode_t *ep = backend_episode_by_id(ep_meta_rows[i].ep_id);
         if (!ep)
             continue;
@@ -1505,7 +1618,7 @@ static void refresh_dynamic_rows(void)
             lv_obj_set_style_text_color(ep_meta_rows[i].meta, lv_color_hex(color), 0);
         }
     }
-    for (int i = 0; i < dl_row_count; ++i) {
+    for (int i = 0; current == SCR_HOME && i < dl_row_count; ++i) {
         episode_t *ep = backend_episode_by_id(dl_rows[i].ep_id);
         if (!ep)
             continue;

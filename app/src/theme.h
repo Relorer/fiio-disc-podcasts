@@ -8,6 +8,7 @@
 #define COL_ACCENT    0x54AEFF
 #define COL_ACCENT_HI 0x94CEFF
 #define COL_TEXT      0xF1F7FF
+#define COL_EDGE      0x8B9DB2
 #define COL_MUTED     0xAEC4DB
 #define COL_OK        0x5FD3C4
 #define COL_WARN      0xF2C14E

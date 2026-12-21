@@ -18,11 +18,11 @@ A podcast app for the FiiO Snowsky Disc. Search for podcasts by name or RSS URL,
 
 ## Screenshots
 
-| Library | Episodes |
-| --- | --- |
 | ![Podcasts](preview/podcasts.webp) | ![Episodes](preview/episodes.webp) |
+| --- | --- |
 | ![Search](preview/search.webp) | ![Search results](preview/search-results.webp) |
 | ![Episode](preview/episode.webp) | ![Downloads](preview/downloads.webp) |
+| ![Find episodes](preview/filter.webp) | ![Updates](preview/updates.webp) |
 | ![Now playing](preview/now-playing.webp) | ![Track info](preview/track-info.webp) |
 
 [Build and release instructions](GUIDE.md)

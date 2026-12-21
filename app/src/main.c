@@ -62,50 +62,8 @@ static bool open_touch(const char *path)
 
 static void read_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
 {
-    enum {
-        EDGE_WIDTH = 18,
-        MIN_SWIPE = 76,
-        MAX_VERTICAL_DRIFT = 32,
-    };
-    static bool pressed;
-    static bool from_edge;
-    static lv_point_t start;
-
     data->continue_reading = evdev_read(driver, data);
-    lv_point_t point = data->point;
-
-    /* LVGL rotates the raw coordinates after this callback. */
-    if (driver->disp->driver->rotated == LV_DISP_ROT_180) {
-        point.x = SCREEN_SIZE - 1 - point.x;
-        point.y = SCREEN_SIZE - 1 - point.y;
-    }
-
-    if (data->state == LV_INDEV_STATE_PRESSED) {
-        if (!pressed) {
-            start = point;
-            int x = point.x - SCREEN_SIZE / 2;
-            int y = point.y - SCREEN_SIZE / 2;
-            int inner_radius = SCREEN_SIZE / 2 - EDGE_WIDTH;
-            from_edge = x < -SCREEN_SIZE / 3 &&
-                        x * x + y * y >= inner_radius * inner_radius;
-        } else if (abs(point.y - start.y) > MAX_VERTICAL_DRIFT) {
-            from_edge = false;
-        }
-        int distance = point.x - start.x;
-        if (from_edge && distance > 8)
-            lv_indev_wait_release(lv_indev_get_act());
-        if (from_edge && distance > 0)
-            ui_edge_swipe_progress((unsigned)distance);
-        else if (pressed)
-            ui_edge_swipe_progress(0);
-        pressed = true;
-    } else {
-        if (pressed)
-            ui_edge_swipe_release(from_edge && point.x - start.x >= MIN_SWIPE &&
-                                  abs(point.y - start.y) <= MAX_VERTICAL_DRIFT);
-        pressed = false;
-        from_edge = false;
-    }
+    ui_handle_touch(driver, data);
 }
 
 static uint32_t monotonic_ms(void)
