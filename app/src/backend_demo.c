@@ -241,9 +241,10 @@ void backend_toggle_download(int episode_id)
 
 int backend_artwork_revision(void) { return 0; }
 
-void backend_poll(uint32_t dt_ms, bool interacting)
+void backend_poll(uint32_t dt_ms, bool interacting, wifi_state wifi)
 {
     (void)interacting;
+    (void)wifi;
     bool finished = false;
     for (int i = 0; i < episode_count; ++i) {
         episode_t *episode = &episodes[i];

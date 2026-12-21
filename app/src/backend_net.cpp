@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "audio_transfer.h"
 #include "media_cover.h"
 #include "cover_shrink.h"
 #include "app.h"
@@ -95,6 +96,7 @@ struct Job {
     int count;
     std::string extension;
     bool retry_download;
+    bool connection_failed;
     std::string cover_path;
     std::string episode_art_url, podcast_art_url;
     struct stat cover_source;
@@ -112,6 +114,9 @@ bool transcript_attempted[max_episodes];
 bool transcript_present[max_episodes];
 time_t next_save_attempt;
 time_t retry_at[max_episodes];
+bool retry_on_link[max_episodes];
+bool wifi_linked;
+uint32_t idle_scan_ms;
 time_t podcast_art_retry[max_feeds], episode_art_retry[max_episodes];
 bool user_cancelled_download;
 time_t cover_retry[max_episodes];
@@ -273,8 +278,10 @@ size_t write_response(char *data, size_t size, size_t count, void *target)
 
 int transfer_progress(void *audio, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t)
 {
-    if (audio && total > 0)
-        progress.store(static_cast<int>(100.0 * now / total));
+    if (audio && total > 0) {
+        double offset = *static_cast<curl_off_t *>(audio);
+        progress.store(static_cast<int>(100.0 * (offset + now) / (offset + total)));
+    }
     return cancelled.load() ? 1 : 0;
 }
 
@@ -312,7 +319,7 @@ std::string media_extension(const char *type, const char *url)
     return "mp3";
 }
 
-bool fetch(const std::string &url, std::string *body, FILE *file, unsigned binary_size = 0)
+bool fetch(const std::string &url, std::string *body, FILE *file, unsigned binary_size = 0, AudioTransfer *audio = nullptr)
 {
     if (!web_url(url))
         return false;
@@ -339,13 +346,34 @@ bool fetch(const std::string &url, std::string *body, FILE *file, unsigned binar
     if (stat(APP_TF_ROOT "/apps/fiio-disc-podcasts/ca-certificates.crt", &ca) == 0)
         curl_easy_setopt(curl, CURLOPT_CAINFO, APP_TF_ROOT "/apps/fiio-disc-podcasts/ca-certificates.crt");
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, file ? 1800L : 25L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, (file || audio) ? 1800L : 25L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 128L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, transfer_progress);
-    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, file);
-    if (body) {
+    curl_off_t zero = 0;
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, audio ? &audio->offset : (file ? &zero : nullptr));
+    curl_slist *headers = nullptr;
+    std::string range;
+    if (audio) {
+        audio->curl = curl;
+        if (audio->offset) {
+            range = std::to_string(audio->offset) + "-";
+            curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
+            if (!audio->validator.empty()) {
+                headers = curl_slist_append(nullptr, ("If-Range: " + audio->validator).c_str());
+                if (!headers) {
+                    curl_easy_cleanup(curl);
+                    return false;
+                }
+                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+            }
+        }
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, AudioTransfer::header);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, audio);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, AudioTransfer::write);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, audio);
+    } else if (body) {
         curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, body);
@@ -361,20 +389,25 @@ bool fetch(const std::string &url, std::string *body, FILE *file, unsigned binar
         curl_easy_cleanup(curl);
         return result == CURLE_OK && status == 200;
     }
-    if (file)
-        job.retry_download = result == CURLE_COULDNT_CONNECT ||
-                             result == CURLE_COULDNT_RESOLVE_HOST ||
+    bool ok = result == CURLE_OK && status == 200;
+    if (audio) {
+        ok = audio->finish(status, result);
+        job.connection_failed = result == CURLE_COULDNT_CONNECT ||
+                                result == CURLE_COULDNT_RESOLVE_HOST;
+        job.retry_download = job.connection_failed ||
                              result == CURLE_OPERATION_TIMEDOUT ||
                              result == CURLE_PARTIAL_FILE || result == CURLE_RECV_ERROR ||
                              status == 408 || status == 429 || (status >= 500 && status < 600);
-    if (file && result == CURLE_OK && status == 200) {
+    }
+    if (audio && ok) {
         char *type = nullptr, *final_url = nullptr;
         curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &type);
         curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &final_url);
         job.extension = media_extension(type, final_url);
     }
     curl_easy_cleanup(curl);
-    return result == CURLE_OK && status == 200 && (!file || !job.extension.empty());
+    curl_slist_free_all(headers);
+    return ok && (!audio || !job.extension.empty());
 }
 
 bool find_podcasts()
@@ -672,17 +705,27 @@ void part_path(int id, char *out, size_t size)
     snprintf(out, size, MEDIA "/ep%d.part", id);
 }
 
+void discard_partial(int id)
+{
+    char path[512];
+    part_path(id, path, sizeof(path));
+    remove(path);
+    remove((std::string(path) + ".resume").c_str());
+}
+
 bool download_audio()
 {
     char path[512];
     part_path(job.id, path, sizeof(path));
-    FILE *file = fopen(path, "wb");
-    if (!file)
+    AudioTransfer transfer(path, job.input);
+    transfer.restore();
+    if (fetch(job.input, nullptr, nullptr, 0, &transfer))
+        return true;
+    if (!transfer.restart || cancelled.load())
         return false;
-    bool ok = fetch(job.input, nullptr, file) && ftell(file) > 0;
-    if (fclose(file) != 0)
-        ok = false;
-    return ok;
+    // A changed resource or rejected range gets one clean request.
+    AudioTransfer fresh(path, job.input);
+    return fetch(job.input, nullptr, nullptr, 0, &fresh);
 }
 
 bool download_transcript()
@@ -1099,6 +1142,7 @@ bool launch(Kind kind, int id, const char *input, TranscriptFormat format = Tran
     job.count = 0;
     job.ok = false;
     job.retry_download = false;
+    job.connection_failed = false;
     job.extension.clear();
     // Only the feed metadata is read before a result slot is filled.
     job.results[0] = {};
@@ -1380,7 +1424,8 @@ void finish_download(bool reserved)
     if (!ok && publishing)
         library.media_name[job.id - 1][0] = 0;
     publishing = false;
-    remove(part);
+    if (ok || user_cancelled_download)
+        discard_partial(job.id);
     remove(tagged.c_str());
     if (ok)
         episode->dl = DL_DONE;
@@ -1389,9 +1434,10 @@ void finish_download(bool reserved)
     else if (job.retry_download) {
         episode->dl = DL_QUEUED;
         retry_at[job.id - 1] = time(nullptr) + 30;
+        retry_on_link[job.id - 1] = job.connection_failed;
     } else
         episode->dl = DL_ERROR;
-    episode->progress = ok ? 100 : 0;
+    episode->progress = ok ? 100 : user_cancelled_download ? 0 : episode->progress;
     if (ok) {
         transcript_attempted[job.id - 1] = false;
         cover_checked[job.id - 1] = false;
@@ -1435,6 +1481,8 @@ void backend_init(void)
     mkdir(FIO_DISC_PODCASTS_DATA_ROOT, 0755);
     mkdir(MEDIA, 0755);
 #endif
+    wifi_linked = false;
+    idle_scan_ms = 500;
     ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
     FILE *file = fopen(LIBRARY, "rb");
     if (file) {
@@ -1530,8 +1578,8 @@ void backend_init(void)
         } else if (episode.dl == DL_DOWNLOADING) {
             episode.dl = DL_QUEUED;
         }
-        part_path(episode.id, path, sizeof(path));
-        remove(path);
+        if (episode.dl == DL_NONE || episode.dl == DL_DONE)
+            discard_partial(episode.id);
         remove(cover_temp_path(episode.id).c_str());
     }
 }
@@ -1548,9 +1596,8 @@ void backend_shutdown(void)
         if (job.kind == Kind::UpdateTags)
             finish_tags();
         if (job.kind == Kind::Download) {
-            char part[512];
-            part_path(job.id, part, sizeof(part));
-            remove(part);
+            if (user_cancelled_download)
+                discard_partial(job.id);
             remove(cover_temp_path(job.id).c_str());
             backend_episode_by_id(job.id)->dl = user_cancelled_download ? DL_NONE : DL_QUEUED;
             dirty = true;
@@ -1565,10 +1612,12 @@ void backend_shutdown(void)
 
 int backend_artwork_revision(void) { return artwork_revision; }
 
-void backend_poll(uint32_t dt_ms, bool interacting)
+void backend_poll(uint32_t dt_ms, bool interacting, wifi_state wifi)
 {
-    static uint32_t idle_scan_ms;
     idle_scan_ms += dt_ms;
+    // Keep a link event pending across early returns while a worker finishes.
+    if (wifi != WIFI_LINKED)
+        wifi_linked = false;
     if (saving && write_done.load())
         finish_save();
     if (publishing) {
@@ -1671,6 +1720,17 @@ void backend_poll(uint32_t dt_ms, bool interacting)
         launch(Kind::Feed, id, backend_podcast_by_id(id)->feed_url);
         return;
     }
+    // Wi-Fi restoration runs asynchronously. A premature DNS lookup can
+    // otherwise put the entire restored queue into a 30-second backoff.
+    if (wifi == WIFI_CONNECTING)
+        return;
+    if (wifi == WIFI_LINKED && !wifi_linked) {
+        wifi_linked = true;
+        idle_scan_ms = 500;
+        for (int i = 0; i < library.episodes; ++i)
+            if (retry_on_link[i])
+                retry_at[i] = 0;
+    }
     if (interacting || idle_scan_ms < 500)
         return;
     idle_scan_ms = 0;
@@ -1679,6 +1739,7 @@ void backend_poll(uint32_t dt_ms, bool interacting)
         auto &episode = library.episode[i];
         if (episode.dl != DL_QUEUED || time(nullptr) < retry_at[i])
             continue;
+        retry_on_link[i] = false;
         user_cancelled_download = false;
         const auto *podcast = backend_podcast_by_id(episode.podcast_id);
         if (!launch(Kind::Download, episode.id, episode.enclosure_url, TranscriptFormat::None,
@@ -1923,11 +1984,15 @@ void backend_toggle_download(int id)
         user_cancelled_download = true;
         cancelled.store(true);
         return;
-    case DL_QUEUED: episode->dl = DL_NONE; break;
+    case DL_QUEUED:
+        discard_partial(id);
+        episode->dl = DL_NONE;
+        break;
     default: episode->dl = DL_QUEUED; break;
     }
     episode->progress = 0;
     retry_at[id - 1] = 0;
+    retry_on_link[id - 1] = false;
     dirty = true;
     next_save_attempt = 0;
     ++revision;

@@ -1667,7 +1667,12 @@ void ui_poll(uint32_t dt_ms)
     // Bound the delay even if LVGL timers pause while the display is off.
     uint32_t idle = lv_tick_elaps(last_touch);
     bool interacting = idle < 180 || (idle < 1200 && active_list && lv_obj_is_scrolling(active_list));
-    backend_poll(dt_ms, interacting);
+    wifi_state wifi = WIFI_UNKNOWN;
+    if (radio_ui_connecting())
+        wifi = WIFI_CONNECTING;
+    else if (radio_ui_mode() == 1 && radio_ui_linked())
+        wifi = WIFI_LINKED;
+    backend_poll(dt_ms, interacting, wifi);
     update_home_wifi();
 
     int revision = backend_revision();

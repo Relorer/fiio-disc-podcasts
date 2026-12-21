@@ -118,6 +118,8 @@ build/%.o: src/%.c | build
 build/fbdev.o: $(LV_DRIVERS)/display/fbdev.c | build
 	$(CC) $(CPPFLAGS) $(filter-out -Wextra -Werror,$(CFLAGS)) -c $< -o $@
 
+build/backend_net.o: src/audio_transfer.h
+
 build/thumbnail.o: src/jpeg_stb.h src/stb_image.h
 
 # Upstream stb_image is not -Werror clean; it only provides the JPEG fallback

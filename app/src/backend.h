@@ -75,7 +75,8 @@ void backend_artwork_keys(const podcast_t *podcast, const episode_t *ep, char *b
 bool backend_artwork_path(const podcast_t *podcast, const episode_t *episode, char *out, size_t size);
 const char *backend_episode_description(const episode_t *episode);
 bool backend_episode_has_transcript(const episode_t *episode);
-void backend_poll(uint32_t dt_ms, bool interacting);
+typedef enum { WIFI_UNKNOWN, WIFI_CONNECTING, WIFI_LINKED } wifi_state;
+void backend_poll(uint32_t dt_ms, bool interacting, wifi_state wifi);
 int backend_artwork_revision(void);
 
 int backend_revision(void);
