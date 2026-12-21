@@ -270,6 +270,8 @@ static void add_row(char *record)
     }
 
     lv_obj_t *row = lv_btn_create(list);
+    // Focus animation on a partially visible row fights the finger drag.
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_set_size(row, lv_pct(100), 52);
     lv_obj_set_style_bg_color(row, lv_color_hex(COL_CARD), 0);
     lv_obj_set_style_shadow_width(row, 0, 0);

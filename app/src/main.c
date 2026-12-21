@@ -159,7 +159,8 @@ static int run_ui(const char *touch_path)
     display.ver_res = SCREEN_SIZE;
     display.rotated = LV_DISP_ROT_180;
     display.sw_rotate = 1;
-    if (!lv_disp_drv_register(&display))
+    lv_disp_t *lcd = lv_disp_drv_register(&display);
+    if (!lcd)
         goto cleanup;
 
     lv_indev_drv_t touch;
@@ -169,6 +170,7 @@ static int run_ui(const char *touch_path)
     if (!lv_indev_drv_register(&touch))
         goto cleanup;
 
+    ui_configure_pointer(lcd, &touch);
     ui_create();
     lv_refr_now(NULL);
     key_input_open();
@@ -185,9 +187,15 @@ static int run_ui(const char *touch_path)
         radio_ui_poll();
         ui_poll(elapsed);
         /* Keep LVGL idle while the panel is off; downloads continue. */
-        if (!screen_control_is_off())
-            lv_timer_handler();
-        usleep(5000);
+        uint32_t delay = 5;
+        if (!screen_control_is_off()) {
+            uint32_t next = lv_timer_handler();
+            delay = LV_MIN(delay, next);
+        }
+        // fbdev_flush already waits for vsync. Include that time in the budget.
+        uint32_t spent = monotonic_ms() - now;
+        if (spent < delay)
+            usleep((delay - spent) * 1000);
     }
     result = fbdev_is_ready() ? 0 : -1;
 

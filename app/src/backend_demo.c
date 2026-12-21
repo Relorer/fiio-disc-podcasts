@@ -333,9 +333,9 @@ const updates_t *backend_updates(void)
 {
     static const updates_t demo = {
         .items = {
-            {.tag = "v" APP_VERSION, .notes = "Improved navigation and search."},
-            {.tag = "v1.0.2", .notes = "Wi-Fi updates and version history."},
-            {.tag = "v1.0.1", .notes = "Updated Podcasts icon."}
+            {.tag = "v" APP_VERSION, .notes = "Smoother list scrolling."},
+            {.tag = "v1.0.4", .notes = "Faster navigation and cached artwork."},
+            {.tag = "v1.0.3", .notes = "Improved navigation and search."}
         },
         .count = 3
     };

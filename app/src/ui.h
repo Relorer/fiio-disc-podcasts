@@ -21,6 +21,7 @@ void ui_destroy(void);
 const char *ui_screen_name(void);
 void ui_poll(uint32_t dt_ms);
 
+void ui_configure_pointer(lv_disp_t *display, lv_indev_drv_t *driver);
 void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data);
 
 #endif

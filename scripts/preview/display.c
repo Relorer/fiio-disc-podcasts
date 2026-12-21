@@ -48,11 +48,12 @@ EXPORT void preview_init(void)
     display.hor_res = display.ver_res = SIDE;
     display.draw_buf = &draw;
     display.flush_cb = flush;
-    lv_disp_drv_register(&display);
+    lv_disp_t *lcd = lv_disp_drv_register(&display);
     lv_indev_drv_init(&input);
     input.type = LV_INDEV_TYPE_POINTER;
     input.read_cb = read_mouse;
     lv_indev_drv_register(&input);
+    ui_configure_pointer(lcd, &input);
     ui_create();
     status_bar_update();
     lv_refr_now(NULL);
@@ -96,4 +97,10 @@ EXPORT const char *preview_query(void)
             return lv_textarea_get_text(child);
     }
     return NULL;
+}
+
+EXPORT int preview_drag_offset(void)
+{
+    lv_obj_t *obj = lv_indev_get_scroll_obj(lv_indev_get_next(NULL));
+    return obj ? lv_obj_get_scroll_y(obj) : 0;
 }

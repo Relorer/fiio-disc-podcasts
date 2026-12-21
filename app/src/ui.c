@@ -238,6 +238,7 @@ static lv_obj_t *make_round_button(lv_obj_t *parent, const char *text, lv_coord_
                                    uint32_t bg, lv_event_cb_t cb, void *data)
 {
     lv_obj_t *button = lv_btn_create(parent);
+    lv_obj_clear_flag(button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_set_size(button, w, h);
     lv_obj_set_pos(button, x, y);
     lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
@@ -307,6 +308,8 @@ static lv_obj_t *make_list(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coor
 static lv_obj_t *make_row(lv_obj_t *list, lv_coord_t height, lv_event_cb_t cb, void *data)
 {
     lv_obj_t *row = lv_btn_create(list);
+    // Focus animation on a partially visible row fights the finger drag.
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_set_width(row, lv_pct(100));
     lv_obj_set_height(row, height);
     lv_obj_set_style_bg_color(row, lv_color_hex(COL_CARD), 0);
@@ -1242,6 +1245,50 @@ static void ui_edge_swipe_release(bool activate)
     lv_anim_start(&animation);
 }
 
+enum { DRAG_THRESHOLD = 7 };
+
+void ui_configure_pointer(lv_disp_t *display, lv_indev_drv_t *driver)
+{
+    // Match pointer and momentum updates to the LCD refresh interval.
+    driver->scroll_limit = DRAG_THRESHOLD;
+    lv_timer_set_period(driver->read_timer, 16);
+    lv_timer_set_period(display->refr_timer, 16);
+}
+
+static lv_obj_t *active_scroll_list(void)
+{
+    switch (current) {
+    case SCR_HOME: return home_list[home_tab_index];
+    case SCR_PODCAST: return podcast_list;
+    case SCR_SEARCH: return search_results;
+    case SCR_EPISODE: return episode_list;
+    case SCR_UPDATES: return updates_list;
+    }
+    return NULL;
+}
+
+static bool starts_on_list(lv_point_t point)
+{
+    if (!lv_obj_has_flag(exit_shade, LV_OBJ_FLAG_HIDDEN))
+        return false;
+    lv_obj_t *list = active_scroll_list();
+    for (lv_obj_t *obj = lv_indev_search_obj(lv_scr_act(), &point); obj; obj = lv_obj_get_parent(obj))
+        if (obj == list)
+            return true;
+    return false;
+}
+
+// evdev coalesces events. Smooth the vertical coordinate in fixed point,
+// preserving the drag threshold and bounding lag during fast flicks.
+static int smooth_drag_y(int previous, int raw, uint32_t elapsed)
+{
+    int target = raw * 256;
+    int dt = (int)LV_CLAMP(1, elapsed, 64);
+    int delta = target - previous;
+    int lag = delta * 14 / (dt + 14);
+    return target - LV_CLAMP(-18 * 256, lag, 18 * 256);
+}
+
 void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
 {
     enum {
@@ -1252,7 +1299,8 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
         MAX_VERTICAL_DRIFT = 32,
     };
     static bool pressed;
-    static bool from_edge, consumed;
+    static bool from_edge, consumed, on_list, dragging;
+    static int filtered_y;
     static lv_point_t start;
 
     lv_point_t point = data->point;
@@ -1264,9 +1312,13 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
     }
 
     if (data->state == LV_INDEV_STATE_PRESSED) {
+        uint32_t elapsed = lv_tick_elaps(last_touch);
         last_touch = lv_tick_get();
         if (!pressed) {
             start = point;
+            on_list = starts_on_list(point);
+            dragging = false;
+            filtered_y = point.y * 256;
             int x = point.x - screen_size / 2;
             int y = point.y - screen_size / 2;
             int inner_radius = screen_size / 2 - EDGE_WIDTH;
@@ -1276,6 +1328,16 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
             from_edge = false;
         }
         int distance = point.x - start.x;
+        int dy = point.y - start.y;
+        if (on_list && !consumed && (dragging || (abs(dy) >= DRAG_THRESHOLD && abs(dy) > abs(distance)))) {
+            from_edge = false;
+            filtered_y = smooth_drag_y(filtered_y, point.y, elapsed);
+            if (!dragging && abs(filtered_y - start.y * 256) < DRAG_THRESHOLD * 256)
+                filtered_y = (start.y + (dy > 0 ? DRAG_THRESHOLD : -DRAG_THRESHOLD)) * 256;
+            dragging = true;
+            int y = (filtered_y + 128) / 256;
+            data->point.y = driver->disp->driver->rotated == LV_DISP_ROT_180 ? screen_size - 1 - y : y;
+        }
         if (from_edge && !consumed && distance > 8)
             lv_indev_wait_release(lv_indev_get_act());
         if (!consumed && from_edge && distance >= BACK_SWIPE && ui_back_on_swipe()) {
@@ -1601,10 +1663,7 @@ void ui_destroy(void)
 
 void ui_poll(uint32_t dt_ms)
 {
-    lv_obj_t *active_list = current == SCR_HOME ? home_list[home_tab_index] :
-                            current == SCR_PODCAST ? podcast_list :
-                            current == SCR_SEARCH ? search_results :
-                            current == SCR_EPISODE ? episode_list : updates_list;
+    lv_obj_t *active_list = active_scroll_list();
     // Bound the delay even if LVGL timers pause while the display is off.
     uint32_t idle = lv_tick_elaps(last_touch);
     bool interacting = idle < 180 || (idle < 1200 && active_list && lv_obj_is_scrolling(active_list));

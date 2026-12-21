@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#define APP_VERSION "1.0.3"
+#define APP_VERSION "1.0.5"
 #define APP_NAME "Podcasts"
 #define APP_TF_ROOT "/tmp/sdcard"
 #define APP_DATA_ROOT APP_TF_ROOT "/apps/fiio-disc-podcasts/data"
