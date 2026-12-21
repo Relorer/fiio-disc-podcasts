@@ -302,3 +302,11 @@ const char *backend_episode_description(const episode_t *episode)
 {
     return episode ? episode->description : "";
 }
+
+const updates_t *backend_updates(void)
+{
+    static const updates_t demo = {.status = "Updates unavailable in demo"};
+    return &demo;
+}
+void backend_check_updates(void) {}
+void backend_install_update(int index) { (void)index; }

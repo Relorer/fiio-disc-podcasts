@@ -23,6 +23,7 @@ typedef enum {
     SCR_PODCAST,
     SCR_SEARCH,
     SCR_EPISODE,
+    SCR_UPDATES,
 } screen_id;
 
 typedef struct {
@@ -561,6 +562,93 @@ static void home_show(void)
     lv_scr_load(home_screen);
 }
 
+static lv_obj_t *updates_screen, *updates_list, *version_label;
+static int release_index = -1;
+static bool redraw_updates;
+static int last_percent;
+static const char *last_status;
+
+static void updates_back(lv_event_t *e)
+{
+    (void)e;
+    if (release_index >= 0) {
+        release_index = -1;
+        redraw_updates = true;
+    } else
+        home_show();
+}
+
+static void updates_open(lv_event_t *e)
+{
+    (void)e;
+    if (!updates_screen) {
+        updates_screen = new_screen();
+        make_title(updates_screen, "Updates");
+        make_icon_button(updates_screen, LV_SYMBOL_LEFT, 70, 30, 40, COL_TEXT, updates_back, NULL);
+        make_icon_button(updates_screen, LV_SYMBOL_REFRESH, 250, 30, 40, COL_TEXT, updates_open, NULL);
+        updates_list = make_list(updates_screen, 55, 80, 250);
+    }
+    release_index = -1;
+    redraw_updates = true;
+    backend_check_updates();
+    current = SCR_UPDATES;
+    lv_scr_load(updates_screen);
+}
+
+static void release_clicked(lv_event_t *e)
+{
+    release_index = (int)(intptr_t)lv_event_get_user_data(e);
+    redraw_updates = true;
+}
+
+static void install_clicked(lv_event_t *e)
+{
+    (void)e;
+    backend_install_update(release_index);
+    release_index = -1;
+    redraw_updates = true;
+}
+
+static void render_updates(void)
+{
+    const updates_t *u = backend_updates();
+    if (!redraw_updates && last_percent == u->percent && last_status == u->status)
+        return;
+    redraw_updates = false;
+    last_percent = u->percent;
+    last_status = u->status;
+    lv_obj_clean(updates_list);
+    lv_obj_scroll_to_y(updates_list, 0, LV_ANIM_OFF);
+    make_hint(updates_list, "Current v" APP_VERSION);
+    if (u->status) {
+        char status[96];
+        if (u->busy && u->percent > 0)
+            snprintf(status, sizeof(status), "%s %d%%", u->status, u->percent);
+        else
+            snprintf(status, sizeof(status), "%s", u->status);
+        make_hint(updates_list, status);
+        if (u->busy || u->installed)
+            return;
+    }
+    if (release_index >= 0 && release_index < u->count) {
+        const release_t *r = &u->items[release_index];
+        char title[64];
+        snprintf(title, sizeof(title), "%s%s", r->available ? "Install " : "", r->tag);
+        lv_obj_t *row = make_row(updates_list, 48, r->available ? install_clicked : NULL, NULL);
+        lv_obj_center(make_label(row, title, font_body, r->available ? COL_ACCENT : COL_TEXT, 0, 0, 0));
+        make_hint(updates_list, r->notes[0] ? r->notes : "No release notes.");
+        return;
+    }
+    for (int i = 0; i < u->count; ++i) {
+        const release_t *r = &u->items[i];
+        lv_obj_t *row = make_row(updates_list, 50, release_clicked, (void *)(intptr_t)i);
+        char title[64];
+        snprintf(title, sizeof(title), "%s%s", r->tag, r->available ? "   Update" :
+                 !strcmp(r->tag, "v" APP_VERSION) ? "   Installed" : "");
+        lv_obj_center(make_label(row, title, font_body, r->available ? COL_ACCENT : COL_TEXT, 0, 0, 0));
+    }
+}
+
 static void podcast_show(void)
 {
     render_podcast();
@@ -1063,6 +1151,8 @@ void ui_edge_swipe_release(bool activate)
     if (activate) {
         if (!lv_obj_has_flag(exit_shade, LV_OBJ_FLAG_HIDDEN))
             cancel_exit(NULL);
+        else if (current == SCR_UPDATES)
+            updates_back(NULL);
         else if (current == SCR_EPISODE)
             episode_back_clicked(NULL);
         else if (current == SCR_PODCAST)
@@ -1192,6 +1282,37 @@ static void update_home_wifi(void)
     }
 }
 
+static void draw_version(bool highlight)
+{
+    // Rotate the rendered line in memory, even on displays without layer transforms.
+    enum { height = 20, max_width = 16 * sizeof(APP_VERSION) };
+    static lv_color_t rotated[max_width * height];
+    static int previous = -1;
+    if (previous == highlight && lv_canvas_get_img(version_label)->data == (uint8_t *)rotated)
+        return;
+
+    const lv_font_t *font = &lv_font_montserrat_14;
+    int width = lv_txt_get_width(APP_VERSION, sizeof(APP_VERSION) - 1, font, 0, LV_TEXT_FLAG_NONE) + 4;
+    if (width > max_width)
+        return;
+    lv_color_t *line = lv_mem_alloc(width * height * sizeof(*line));
+    if (!line)
+        return;
+    lv_canvas_set_buffer(version_label, line, width, height, LV_IMG_CF_TRUE_COLOR);
+    lv_canvas_fill_bg(version_label, lv_color_hex(COL_BG), LV_OPA_COVER);
+    lv_draw_label_dsc_t style;
+    lv_draw_label_dsc_init(&style);
+    style.font = font;
+    style.color = lv_color_hex(highlight ? COL_ACCENT : 0x8B9DB2);
+    lv_canvas_draw_text(version_label, 2, (height - font->line_height) / 2, width - 2, &style, APP_VERSION);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            rotated[x * height + (height - 1 - y)] = line[y * width + x];
+    lv_canvas_set_buffer(version_label, rotated, height, width, LV_IMG_CF_TRUE_COLOR);
+    lv_mem_free(line);
+    previous = highlight;
+}
+
 static void build_home_screen(void)
 {
     home_screen = new_screen();
@@ -1203,16 +1324,10 @@ static void build_home_screen(void)
     lv_obj_set_style_text_font(home_wifi_icon, &lv_font_montserrat_14, 0);
     home_wifi_color = -1;
 
-    lv_obj_t *version = make_label(home_screen, APP_VERSION, &lv_font_montserrat_14,
-                                   0x87909A, 0, 0, 0);
-    lv_obj_set_style_transform_pivot_x(version, lv_pct(50), 0);
-    lv_obj_set_style_transform_pivot_y(version, lv_pct(50), 0);
-    lv_obj_set_style_transform_angle(version, 2700, 0);
-    lv_obj_align(version, LV_ALIGN_CENTER, 169, 0);
     make_title(home_screen, APP_NAME);
     make_search_icon(home_screen, 252, 32, action_size, home_search_clicked);
 
-    static const char *tab_text[2] = {"Podcasts", "Downloads"};
+    static const char *tab_text[2] = {"Subscriptions", "Downloads"};
     for (int i = 0; i < 2; ++i) {
         lv_obj_t *tab = lv_btn_create(home_screen);
         lv_obj_set_size(tab, 122, 38);
@@ -1231,6 +1346,13 @@ static void build_home_screen(void)
         home_tab_btn[i] = tab;
     }
     home_list = make_list(home_screen, 45, 122, 270);
+
+    version_label = lv_canvas_create(home_screen);
+    draw_version(false);
+    lv_obj_align(version_label, LV_ALIGN_CENTER, 170, 0);
+    lv_obj_add_flag(version_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(version_label, 20);
+    lv_obj_add_event_cb(version_label, updates_open, LV_EVENT_CLICKED, NULL);
 
 }
 
@@ -1406,10 +1528,18 @@ void ui_poll(uint32_t dt_ms)
     int revision = backend_revision();
     if (revision != last_revision) {
         last_revision = revision;
+        const updates_t *u = backend_updates();
+        bool available = false;
+        for (int i = 0; i < u->count; ++i)
+            available |= u->items[i].available;
+        draw_version(available && !u->installed);
         need_refresh = true;
     }
 
     switch (current) {
+    case SCR_UPDATES:
+        render_updates();
+        break;
     case SCR_HOME:
         if (need_refresh) {
             lv_coord_t scroll = lv_obj_get_scroll_y(home_list);

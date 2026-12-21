@@ -22,6 +22,10 @@
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 #ifndef FIO_DISC_PODCASTS_DATA_ROOT
@@ -71,7 +75,7 @@ bool dirty, ready, running;
 pthread_t worker;
 std::atomic<bool> complete, cancelled;
 std::atomic<int> progress;
-enum class Kind { Search, Feed, Download, Transcript, Artwork, UpdateTags };
+enum class Kind { Releases, Install, Search, Feed, Download, Transcript, Artwork, UpdateTags };
 struct FeedEpisode {
     episode_t episode;
     Transcript transcript;
@@ -230,7 +234,7 @@ std::string media_extension(const char *type, const char *url)
     return "mp3";
 }
 
-bool fetch(const std::string &url, std::string *body, FILE *file)
+bool fetch(const std::string &url, std::string *body, FILE *file, unsigned binary_size = 0)
 {
     if (!web_url(url))
         return false;
@@ -270,9 +274,15 @@ bool fetch(const std::string &url, std::string *body, FILE *file)
     } else {
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
     }
+    if (binary_size)
+        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(binary_size));
     CURLcode result = curl_easy_perform(curl);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (binary_size) {
+        curl_easy_cleanup(curl);
+        return result == CURLE_OK && status == 200;
+    }
     if (file)
         job.retry_download = result == CURLE_COULDNT_CONNECT ||
                              result == CURLE_COULDNT_RESOLVE_HOST ||
@@ -830,10 +840,150 @@ void finish_tags()
     remove(part.c_str());
 }
 
+static updates_t updates, pending_releases;
+static int requested = -2; // -2 idle, -1 list, otherwise release index
+static release_t selected_release;
+
+int version_number(const std::string &tag)
+{
+    int major, minor, patch, end = 0;
+    if (tag.empty() || tag.find_first_not_of("0123456789.", 1) != std::string::npos ||
+        sscanf(tag.c_str(), "v%3d.%3d.%3d%n", &major, &minor, &patch, &end) != 3 ||
+        static_cast<size_t>(end) != tag.size())
+        return -1;
+    return major * 1000000 + minor * 1000 + patch;
+}
+
+bool list_releases()
+{
+    std::string body;
+    if (!fetch("https://api.github.com/repos/Relorer/fiio-disc-podcasts/releases?per_page=30", &body, nullptr))
+        return false;
+    Json::Value releases;
+    Json::CharReaderBuilder builder;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    if (!reader->parse(body.data(), body.data() + body.size(), &releases, nullptr) || !releases.isArray())
+        return false;
+    pending_releases = {};
+    for (const auto &entry : releases) {
+        if (!entry.isObject() || !entry["tag_name"].isString() || entry["draft"].asBool() ||
+            entry["prerelease"].asBool() || !entry["assets"].isArray())
+            continue;
+        auto tag = entry["tag_name"].asString();
+        int version = version_number(tag);
+        if (version < 0)
+            continue;
+        auto &item = pending_releases.items[pending_releases.count++];
+        copy(item.tag, tag);
+        if (entry["body"].isString())
+            copy(item.notes, entry["body"].asString());
+        for (const auto &asset : entry["assets"]) {
+            if (asset["name"].asString() != "podcasts-fw273-v1.bin" ||
+                !asset["size"].isUInt() || !asset["digest"].isString())
+                continue;
+            auto hash = asset["digest"].asString();
+            item.size = asset["size"].asUInt();
+            if (hash.size() == 71 && hash.compare(0, 7, "sha256:") == 0 &&
+                item.size > 4096 && item.size <= 32 * 1024 * 1024) {
+                copy(item.digest, hash);
+                item.available = version > version_number("v" APP_VERSION);
+            }
+        }
+        if (pending_releases.count == 20)
+            break;
+    }
+    return true;
+}
+
+#ifndef _WIN32
+// The firmware ships OpenSSL 1.1. Fail closed if its digest API is missing.
+bool verify_binary(FILE *file, const release_t &release)
+{
+    struct stat info;
+    if (fflush(file) || fsync(fileno(file)) || fstat(fileno(file), &info) ||
+        info.st_size != static_cast<off_t>(release.size))
+        return false;
+    void *lib = dlopen("libcrypto.so.1.1", RTLD_NOW);
+    if (!lib)
+        return false;
+    using Hash = unsigned char *(*)(const unsigned char *, size_t, unsigned char *);
+    auto sha = reinterpret_cast<Hash>(dlsym(lib, "SHA256"));
+    void *map = mmap(nullptr, release.size, PROT_READ, MAP_PRIVATE, fileno(file), 0);
+    bool ok = false;
+    if (map != MAP_FAILED) {
+        auto bytes = static_cast<const unsigned char *>(map);
+        unsigned char digest[32];
+        if (sha && !memcmp(bytes, "\177ELF\1\1", 6) && bytes[18] == 8 && bytes[19] == 0 &&
+            sha(bytes, release.size, digest)) {
+            char hex[65];
+            for (int i = 0; i < 32; ++i)
+                snprintf(hex + 2*i, 3, "%02x", digest[i]);
+            ok = !strcmp(hex, release.digest + 7);
+        }
+        munmap(map, release.size);
+    }
+    dlclose(lib);
+    return ok;
+}
+
+bool publish_binary(const std::string &path, const std::string &part)
+{
+    // FAT has no hard links. Copy the running binary before replacing its name.
+    std::string backup = path + ".bak";
+    FILE *src = fopen(path.c_str(), "rb");
+    if (!src)
+        return false;
+    FILE *dst = fopen(backup.c_str(), "wb");
+    bool ok = dst != nullptr;
+    char buffer[16384];
+    while (ok && !cancelled.load()) {
+        size_t n = fread(buffer, 1, sizeof(buffer), src);
+        if (!n)
+            break;
+        ok = fwrite(buffer, 1, n, dst) == n;
+    }
+    ok = ok && feof(src) && !ferror(src) && !fflush(dst) && !fsync(fileno(dst));
+    fclose(src);
+    if (dst && fclose(dst))
+        ok = false;
+    if (!ok || cancelled.load() || rename(part.c_str(), path.c_str()))
+        return false;
+    sync();
+    return true;
+}
+#endif
+
+bool install_release()
+{
+#ifdef _WIN32
+    return false;
+#else
+    std::string path = APP_TF_ROOT "/apps/fiio-disc-podcasts/fiio-disc-podcasts";
+    std::string part = path + ".part";
+    std::string url = "https://github.com/Relorer/fiio-disc-podcasts/releases/download/";
+    url += selected_release.tag;
+    url += "/podcasts-fw273-v1.bin";
+    FILE *file = fopen(part.c_str(), "w+b");
+    if (!file)
+        return false;
+    bool ok = fetch(url, nullptr, file, selected_release.size) &&
+              verify_binary(file, selected_release) &&
+              (access(part.c_str(), X_OK) == 0 || !fchmod(fileno(file), 0755));
+    if (fclose(file))
+        ok = false;
+    if (ok && publish_binary(path, part))
+        return true;
+    remove(part.c_str());
+    return false;
+#endif
+}
+
 void *run(void *)
 {
     try {
         switch (job.kind) {
+        case Kind::Releases: job.ok = list_releases(); break;
+        case Kind::Install: job.ok = install_release(); break;
         case Kind::UpdateTags: job.tag_result = prepare_existing_tags(); break;
         case Kind::Artwork: job.ok = download_artwork(); break;
         case Kind::Search: job.ok = find_podcasts(); break;
@@ -1137,6 +1287,29 @@ void finish_download()
 }
 } // namespace
 
+const updates_t *backend_updates(void) { return &updates; }
+
+void backend_check_updates(void)
+{
+    if (updates.busy || updates.installed)
+        return;
+    updates.busy = true;
+    updates.percent = 0;
+    updates.status = "Checking for updates...";
+    requested = -1;
+}
+
+void backend_install_update(int index)
+{
+    if (updates.busy || updates.installed || index < 0 ||
+        index >= updates.count || !updates.items[index].available)
+        return;
+    updates.busy = true;
+    updates.percent = 0;
+    updates.status = "Waiting to download...";
+    requested = index;
+}
+
 void backend_init(void)
 {
 #ifdef _WIN32
@@ -1276,6 +1449,19 @@ void backend_poll(uint32_t)
         pthread_join(worker, nullptr);
         running = false;
         switch (job.kind) {
+        case Kind::Releases:
+            if (job.ok)
+                updates = pending_releases;
+            updates.busy = false;
+            updates.status = !job.ok ? "Check failed. Check Wi-Fi." :
+                             updates.count ? nullptr : "No releases found.";
+            break;
+        case Kind::Install:
+            updates.busy = false;
+            updates.installed = job.ok;
+            updates.status = job.ok ? "Installed. Close and reopen Podcasts." :
+                                      "Update failed. Check Wi-Fi and card space.";
+            break;
         case Kind::UpdateTags: finish_tags(); break;
         case Kind::Artwork: break;
         case Kind::Search: merge_search(); break;
@@ -1290,8 +1476,22 @@ void backend_poll(uint32_t)
     }
     save();
     if (running) {
+        if (job.kind == Kind::Install)
+            updates.percent = std::min(progress.load(), 99);
         if (job.kind == Kind::Download)
             backend_episode_by_id(job.id)->progress = std::min(progress.load(), 99);
+        return;
+    }
+    if (requested != -2) {
+        bool install = requested >= 0;
+        if (install)
+            selected_release = updates.items[requested];
+        requested = -2;
+        if (!launch(install ? Kind::Install : Kind::Releases, 0, "")) {
+            updates.busy = false;
+            updates.status = "Cannot start update.";
+        } else if (install)
+            updates.status = "Downloading";
         return;
     }
     if (search_pending) {

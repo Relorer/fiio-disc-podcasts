@@ -38,3 +38,11 @@ The packaged app is at `$env_root/appbuild/build/tfcard/apps/fiio-disc-podcasts/
 ## Publish a release
 
 Push a version tag matching `v*` to GitHub. The Build workflow packages the app and attaches `fiio-disc-podcasts.zip` to the release after a successful build.
+
+### Wi-Fi updates on firmware 2.73
+
+Install the first update-capable ZIP manually. Tap the vertical version on the right of the library, select a release and tap Install. Close and reopen Podcasts when installation finishes. Keep the card inserted and allow room for both the new executable and a backup.
+
+Use stable tags such as `v1.0.3`. CI embeds the tag and uploads `podcasts-fw273-v1.bin` alongside the ZIP. The device reads public GitHub releases over HTTPS and checks the asset size and GitHub SHA-256 digest. Only newer stable releases with a compatible asset can be installed. The device replaces only the executable. If a release requires new libraries, scripts or other files, change the asset name in CI so older clients require a manual ZIP installation.
+
+For manual recovery, close the app and restore `apps/fiio-disc-podcasts/fiio-disc-podcasts.bak` under the original executable name, or reinstall the ZIP while preserving `data`.

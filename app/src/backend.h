@@ -9,6 +9,23 @@
 extern "C" {
 #endif
 
+typedef struct {
+    char tag[24], notes[1024], digest[72];
+    unsigned size;
+    bool available;
+} release_t;
+
+typedef struct {
+    release_t items[20];
+    int count, percent;
+    bool busy, installed;
+    const char *status;
+} updates_t;
+
+const updates_t *backend_updates(void);
+void backend_check_updates(void);
+void backend_install_update(int index);
+
 #define BACKEND_MAX_EPISODES 8
 #define BACKEND_MAX_RESULTS 16
 
