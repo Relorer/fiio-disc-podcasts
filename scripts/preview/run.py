@@ -14,6 +14,7 @@ from build import DLL, HERE, ROOT, SOURCES, SRC, build
 
 SIZE = 360
 SHOTS = ROOT / "preview"
+LOCALES = ["zh-CN", "zh-TW", "en", "ja", "ko", "es", "it", "de", "fr", "ru"]
 RELOAD = 42
 
 
@@ -23,14 +24,18 @@ def changes():
 
 
 class Display:
-    def __init__(self):
+    def __init__(self, output_dir=SHOTS):
+        self.output_dir = Path(output_dir)
         fonts = [Path(os.getenv("PODCASTS_PREVIEW_FONT", "")),
                  ROOT / "app/build/windows-cross/deps/v273/usr/project/config/fonts/SourceHanSans-Regular.ttc",
                  ROOT / "firmware-v273/usr/project/config/fonts/SourceHanSans-Regular.ttc",
                  Path(os.environ["WINDIR"]) / "Fonts/segoeui.ttf"]
-        font = next(p for p in fonts if p.is_file())
-        print("Font:", font, flush=True)
-        os.environ["PODCASTS_PREVIEW_FONT"] = font.resolve().as_posix()
+        font = next((p for p in fonts if p.is_file()), None)
+        if font is not None:
+            print("Font:", font, flush=True)
+            os.environ["PODCASTS_PREVIEW_FONT"] = font.resolve().as_posix()
+        gcc_dir = Path(os.environ.get("PREVIEW_CC", "C:/msys64/ucrt64/bin/gcc.exe")).parent
+        self._dll_dir = os.add_dll_directory(str(gcc_dir)) if gcc_dir.is_dir() else None
         self.lib = ctypes.CDLL(str(DLL))
         self.lib.preview_step.restype = ctypes.c_void_p
         self.lib.preview_init()
@@ -48,15 +53,15 @@ class Display:
         return True
 
     def save(self, name, suffix=".webp"):
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        path = SHOTS / (name + suffix)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = self.output_dir / (name + suffix)
         self.frame.save(path, lossless=True)
         print(path, flush=True)
         return path
 
 
-def screenshots():
-    display = Display()
+def screenshots(output_dir=SHOTS):
+    display = Display(output_dir)
 
     def click(x, y):
         for pressed in (1, 0):
@@ -64,7 +69,33 @@ def screenshots():
             for _ in range(10):
                 display.step(20)
 
+    def drag(x1, y1, x2, y2, steps=10):
+        display.lib.preview_pointer(x1, y1, 1)
+        for _ in range(4):
+            display.step(20)
+        for i in range(1, steps + 1):
+            x = round(x1 + (x2 - x1) * i / steps)
+            y = round(y1 + (y2 - y1) * i / steps)
+            display.lib.preview_pointer(x, y, 1)
+            for _ in range(2):
+                display.step(20)
+        display.lib.preview_pointer(x2, y2, 0)
+        for _ in range(20):
+            display.step(20)
+
     display.save("podcasts")
+    # Swipe down from the top edge to open the settings drawer.
+    drag(180, 12, 180, 230)
+    display.save("settings")
+    click(180, 132)
+    display.save("language")
+    click(12, 180)
+    click(180, 190)
+    display.save("keyboard-layouts")
+    click(12, 180)
+    click(180, 14)
+    for _ in range(20):
+        display.step(20)
     click(180, 148)
     display.save("episodes")
     click(156, 145)
@@ -79,6 +110,7 @@ def screenshots():
     click(12, 180)
     click(349, 180)
     display.save("updates")
+    click(12, 180)
     click(12, 180)
     click(240, 93)
     display.save("downloads")
@@ -197,15 +229,32 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--scale", type=int, choices=[1, 2, 3], default=2)
     parser.add_argument("--screenshots", action="store_true")
+    parser.add_argument("--screenshots-locale", metavar="LOCALE")
+    parser.add_argument("--output-dir")
     parser.add_argument("--no-watch", action="store_true")
     parser.add_argument("--window", action="store_true")
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.window:
         return window(args)
+    if args.screenshots_locale:
+        os.environ["PODCASTS_PREVIEW_LANGUAGE"] = args.screenshots_locale
+        build()
+        output = Path(args.output_dir) if args.output_dir else SHOTS / "localization" / args.screenshots_locale
+        screenshots(output)
+        return 0
     if args.screenshots:
         build()
-        screenshots()
+        sdk_env = dict(os.environ)
+        for locale in LOCALES:
+            env = dict(sdk_env, PODCASTS_PREVIEW_LANGUAGE=locale)
+            command = [sys.executable, "-B", __file__, "--screenshots-locale", locale,
+                       "--output-dir", str(SHOTS / "localization" / locale)]
+            subprocess.check_call(command, env=env)
+        # Refresh the English screenshots in the preview root as well.
+        env = dict(sdk_env, PODCASTS_PREVIEW_LANGUAGE="en")
+        subprocess.check_call([sys.executable, "-B", __file__, "--screenshots-locale", "en",
+                               "--output-dir", str(SHOTS)], env=env)
         return 0
     while True:
         before = changes()

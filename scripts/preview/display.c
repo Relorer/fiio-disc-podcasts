@@ -14,6 +14,7 @@ bool radio_ui_back(void) { return false; }
 bool radio_ui_linked(void) { return true; }
 bool radio_ui_connecting(void) { return false; }
 int radio_ui_mode(void) { return 1; }
+void radio_ui_refresh_language(void) {}
 void radio_ui_restore_wifi(lv_obj_t *parent, const lv_font_t *font)
 {
     (void)parent;

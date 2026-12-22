@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "localization.h"
 
 /* In-memory sample library with simulated downloads. */
 
@@ -277,16 +278,16 @@ const char *backend_download_state_text(const episode_t *episode)
         return "";
     switch (episode->dl) {
     case DL_QUEUED:
-        return "Queued";
+        return T(QUEUED);
     case DL_DOWNLOADING:
-        return "Downloading";
+        return T(DOWNLOADING);
     case DL_DONE:
-        return "Downloaded";
+        return T(DOWNLOADED);
     case DL_ERROR:
-        return "Download failed";
+        return T(DOWNLOAD_FAILED);
     case DL_NONE:
     default:
-        return "Not downloaded";
+        return T(NOT_DOWNLOADED);
     }
 }
 

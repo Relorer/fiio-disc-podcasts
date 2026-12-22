@@ -15,6 +15,7 @@ bool radio_ui_connecting(void);
 bool radio_ui_back(void);
 void radio_ui_poll(void);
 void radio_ui_close(void);
+void radio_ui_refresh_language(void);
 
 /* 0 = helper stopped, 1 = Wi-Fi helper running, 2 = Bluetooth helper running */
 int radio_ui_mode(void);

@@ -14,7 +14,7 @@ LV = SDK / "lvgl/source"
 FT = SDK / "freetype/source"
 HERE = Path(__file__).parent.resolve()
 SOURCES = [SRC / f"{name}.c" for name in ("app", "ui", "thumbnail", "jpeg_stb", "text_keyboard",
-                                          "backend_demo", "status_bar")]
+                                          "backend_demo", "status_bar", "localization")]
 SOURCES.append(HERE / "display.c")
 DLL = OUT / "preview.dll"
 

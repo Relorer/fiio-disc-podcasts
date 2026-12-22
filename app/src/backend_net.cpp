@@ -3,6 +3,7 @@
 #include "media_cover.h"
 #include "cover_shrink.h"
 #include "app.h"
+#include "localization.h"
 #include "theme.h"
 
 #include <curl/curl.h>
@@ -1924,7 +1925,7 @@ int backend_search(const char *query, int *ids, int max_ids)
     return count;
 }
 
-const char *backend_search_status(void) { return search_message; }
+const char *backend_search_status(void) { return localization_status(search_message); }
 
 void backend_refresh_feed(int id)
 {
@@ -1939,10 +1940,10 @@ const char *backend_feed_status(int id)
     if (!backend_podcast_by_id(id))
         return nullptr;
     if (pending_feed == id || (running && job.kind == Kind::Feed && job.id == id))
-        return "Refreshing feed…";
+        return localization_status("Refreshing feed…");
     const auto &feed = library.feed[id - 1];
     if (feed.attempted > feed.checked)
-        return "Feed unavailable. Check Wi-Fi.";
+        return localization_status("Feed unavailable. Check Wi-Fi.");
     return nullptr;
 }
 
@@ -2058,10 +2059,10 @@ const char *backend_download_state_text(const episode_t *episode)
     if (!episode)
         return "";
     switch (episode->dl) {
-    case DL_QUEUED: return "Queued";
-    case DL_DOWNLOADING: return "Downloading";
-    case DL_DONE: return "Downloaded";
-    case DL_ERROR: return "Download failed";
-    default: return "Not downloaded";
+    case DL_QUEUED: return T(QUEUED);
+    case DL_DOWNLOADING: return T(DOWNLOADING);
+    case DL_DONE: return T(DOWNLOADED);
+    case DL_ERROR: return T(DOWNLOAD_FAILED);
+    default: return T(NOT_DOWNLOADED);
     }
 }

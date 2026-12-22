@@ -1,4 +1,5 @@
 #include "radio_ui.h"
+#include "localization.h"
 #include "ui.h"
 #include "theme.h"
 #include "text_keyboard.h"
@@ -40,6 +41,7 @@ static lv_obj_t *password_screen;
 static lv_obj_t *password_title;
 static lv_obj_t *password_field;
 static lv_obj_t *password_status;
+static lv_obj_t *connect_button;
 static text_keyboard password_keys;
 static const lv_font_t *name_font;
 static radio_entry entries[RADIO_MAX_ROWS];
@@ -108,13 +110,13 @@ static bool send_command(const char *command, const radio_entry *entry, const ch
                         password ? password : "");
     if (size < 0 || (size_t)size >= sizeof(request)) {
         explicit_bzero(request, sizeof(request));
-        lv_label_set_text(status, "Wireless request too long");
+        lv_label_set_text(status, T(WIRELESS_REQUEST_TOO_LONG));
         return false;
     }
     ssize_t sent = send(channel, request, (size_t)size, MSG_NOSIGNAL);
     explicit_bzero(request, sizeof(request));
     if (sent != size) {
-        stop_radio("Wireless service unavailable");
+        stop_radio(T(WIRELESS_SERVICE_UNAVAILABLE));
         return false;
     }
     set_busy(true);
@@ -126,15 +128,15 @@ static void scan(void)
     if (!send_command("scan", NULL, NULL))
         return;
     clear_rows();
-    lv_label_set_text(status, "Searching...");
+    lv_label_set_text(status, T(SEARCHING));
 }
 
 static void show_entry_state(radio_entry *entry)
 {
     if (strcmp(connected, entry->address) == 0)
-        lv_label_set_text(entry->subtitle, "Connected");
+        lv_label_set_text(entry->subtitle, T(CONNECTED));
     else
-        lv_label_set_text(entry->subtitle, entry->security ? entry->security : entry->address);
+        lv_label_set_text(entry->subtitle, entry->security ? localization_status(entry->security) : entry->address);
 }
 
 static void password_event(lv_event_t *event)
@@ -147,11 +149,11 @@ static void password_event(lv_event_t *event)
             ++printable;
         if (length < 8 || length > 64 || printable != length ||
             (length == 64 && strspn(password, "0123456789abcdefABCDEF") != length)) {
-            lv_label_set_text(password_status, "8–63 ASCII characters or 64 hex digits");
+            lv_label_set_text(password_status, T(PASSWORD_RULE));
             return;
         }
         if (child_pid && !busy && send_command("connect", password_entry, password))
-            lv_label_set_text(status, "Connecting…");
+            lv_label_set_text(status, T(CONNECTING));
     }
     lv_textarea_set_text(password_field, "");
     lv_scr_load(radio_screen);
@@ -176,12 +178,12 @@ static void entry_clicked(lv_event_t *event)
         return;
     if (strcmp(connected, entry->address) == 0) {
         if (send_command("disconnect", entry, NULL))
-            lv_label_set_text(status, "Disconnecting…");
+            lv_label_set_text(status, T(DISCONNECTING));
     } else if (bluetooth_mode || strcmp(entry->security, "Open") == 0) {
         if (send_command("connect", entry, NULL)) {
             bool paired = bluetooth_mode && entry->security &&
                           strcmp(entry->security, "Paired") == 0;
-            lv_label_set_text(status, paired ? "Connecting…" : "Pairing / connecting...");
+            lv_label_set_text(status, paired ? T(CONNECTING) : T(PAIRING_CONNECTING));
         }
     } else if (strcmp(entry->security, "WPA/WPA2 Personal") == 0) {
         password_entry = entry;
@@ -191,7 +193,7 @@ static void entry_clicked(lv_event_t *event)
         text_keyboard_reset(&password_keys);
         lv_scr_load(password_screen);
     } else {
-        lv_label_set_text(status, "Unsupported security type");
+        lv_label_set_text(status, T(UNSUPPORTED_SECURITY_TYPE));
     }
 }
 
@@ -322,8 +324,9 @@ static void handle_line(void)
     } else if (strcmp(line, "STATUS") == 0) {
         if (entry_count == 0 && (strcmp(payload, "Select a device") == 0 ||
                                  strcmp(payload, "Select a network") == 0))
-            payload = bluetooth_mode ? "No Bluetooth devices found" : "No Wi-Fi networks found";
-        lv_label_set_text(status, payload);
+            lv_label_set_text(status, bluetooth_mode ? T(NO_BT_DEVICES) : T(NO_WIFI_NETWORKS));
+        else
+            lv_label_set_text(status, localization_status(payload));
     } else if (strcmp(line, "DONE") == 0) {
         set_busy(false);
     }
@@ -360,7 +363,7 @@ void radio_ui_poll(void)
         kill(-child_pid, SIGKILL);
     } else if (!stopping && busy && elapsed >= RADIO_TIMEOUT_MS) {
         timed_out = true;
-        stop_radio("Wireless operation timed out");
+        stop_radio(T(WIRELESS_TIMEOUT));
     }
 
     pid_t finished = waitpid(child_pid, NULL, WNOHANG);
@@ -376,9 +379,9 @@ void radio_ui_poll(void)
     lv_obj_clear_state(toggle, LV_STATE_CHECKED | LV_STATE_DISABLED);
     lv_obj_add_state(refresh, LV_STATE_DISABLED);
     if (stopping && !timed_out)
-        lv_label_set_text(status, "Off");
-    else if (!stopping && strcmp(lv_label_get_text(status), "Starting...") == 0)
-        lv_label_set_text(status, "Wireless service failed to start");
+        lv_label_set_text(status, T(OFF));
+    else if (!stopping && strcmp(lv_label_get_text(status), T(STARTING)) == 0)
+        lv_label_set_text(status, T(WIRELESS_START_FAILED));
     if (reopen_pending) {
         reopen_pending = false;
         enable_radio();
@@ -437,11 +440,11 @@ static void enable_radio(void)
 {
     if (launch_radio()) {
         lv_obj_add_state(toggle, LV_STATE_CHECKED);
-        lv_label_set_text(status, "Starting...");
+        lv_label_set_text(status, T(STARTING));
         set_busy(true);
     } else {
         lv_obj_clear_state(toggle, LV_STATE_CHECKED);
-        lv_label_set_text(status, "Cannot start wireless helper");
+        lv_label_set_text(status, T(CANNOT_START_WIRELESS_HELPER));
     }
 }
 
@@ -452,7 +455,7 @@ static void toggle_clicked(lv_event_t *event)
         if (!child_pid)
             enable_radio();
     } else {
-        stop_radio("Turning off...");
+        stop_radio(T(TURNING_OFF));
     }
 }
 
@@ -555,7 +558,7 @@ static void make_screens(void)
     lv_textarea_set_one_line(password_field, true);
     lv_textarea_set_password_mode(password_field, false);
     lv_textarea_set_max_length(password_field, 64);
-    lv_textarea_set_placeholder_text(password_field, "Wi-Fi password");
+    lv_textarea_set_placeholder_text(password_field, T(WIFI_PASSWORD));
     password_status = lv_label_create(password_screen);
     lv_label_set_text(password_status, "");
     lv_obj_set_width(password_status, 280);
@@ -564,17 +567,17 @@ static void make_screens(void)
     lv_obj_set_style_text_color(password_status, lv_color_hex(COL_ACCENT_HI), 0);
     lv_obj_align(password_status, LV_ALIGN_TOP_MID, 0, 108);
 
-    text_keyboard_create(&password_keys, password_screen, password_field, name_font, false);
+    text_keyboard_create(&password_keys, password_screen, password_field, name_font, true);
     lv_obj_set_height(password_keys.matrix, 146);
     lv_obj_align(password_keys.matrix, LV_ALIGN_TOP_MID, 0, 132);
     lv_obj_set_style_text_font(password_field, name_font, LV_PART_MAIN);
 
-    lv_obj_t *connect = button(password_screen, "Connect", 0, 0, password_connect, LV_EVENT_CLICKED);
-    lv_obj_set_size(connect, 154, 42);
-    lv_obj_align(connect, LV_ALIGN_TOP_MID, 0, 289);
-    lv_obj_set_style_bg_color(connect, lv_color_hex(COL_ACCENT), 0);
-    lv_obj_set_style_bg_color(connect, lv_color_hex(COL_ACCENT_HI), LV_STATE_PRESSED);
-    lv_obj_t *connect_label = lv_obj_get_child(connect, 0);
+    connect_button = button(password_screen, T(CONNECT), 0, 0, password_connect, LV_EVENT_CLICKED);
+    lv_obj_set_size(connect_button, 154, 42);
+    lv_obj_align(connect_button, LV_ALIGN_TOP_MID, 0, 289);
+    lv_obj_set_style_bg_color(connect_button, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_bg_color(connect_button, lv_color_hex(COL_ACCENT_HI), LV_STATE_PRESSED);
+    lv_obj_t *connect_label = lv_obj_get_child(connect_button, 0);
     lv_obj_set_style_text_color(connect_label, lv_color_hex(COL_INK), 0);
     lv_obj_set_style_text_font(connect_label, name_font, 0);
     lv_obj_add_event_cb(password_field, password_event, LV_EVENT_READY, NULL);
@@ -591,13 +594,13 @@ void radio_ui_open(lv_obj_t *parent, const lv_font_t *font, bool bluetooth)
     }
     parent_screen = parent;
     bluetooth_mode = bluetooth;
-    lv_label_set_text(title, bluetooth ? "Bluetooth" : "Wi-Fi");
+    lv_label_set_text(title, bluetooth ? T(BLUETOOTH) : T(WIFI));
     lv_scr_load(radio_screen);
     if (child_pid && child_bluetooth != bluetooth) {
         // 蓝牙页保留的链路不能给 Wi-Fi 页复用，先关掉旧服务再启动当前模式。
         clear_rows();
         reopen_pending = true;
-        stop_radio("Switching...");
+        stop_radio(T(SWITCHING));
     } else if (!child_pid) {
         clear_rows();
         enable_radio();
@@ -607,6 +610,17 @@ void radio_ui_open(lv_obj_t *parent, const lv_font_t *font, bool bluetooth)
         scan();
     }
     // 同一模式的脚本还在跑时保留列表、开关和状态，刷新交给顶部按钮。
+}
+
+void radio_ui_refresh_language(void)
+{
+    if (!radio_screen)
+        return;
+    lv_label_set_text(title, bluetooth_mode ? T(BLUETOOTH) : T(WIFI));
+    lv_textarea_set_placeholder_text(password_field, T(WIFI_PASSWORD));
+    if (connect_button)
+        lv_label_set_text(lv_obj_get_child(connect_button, 0), T(CONNECT));
+    text_keyboard_refresh(&password_keys);
 }
 
 void radio_ui_restore_wifi(lv_obj_t *parent, const lv_font_t *font)
@@ -643,7 +657,7 @@ bool radio_ui_linked(void)
 void radio_ui_close(void)
 {
     reopen_pending = false;
-    stop_radio("Turning off...");
+    stop_radio(T(TURNING_OFF));
     while (child_pid) {
         radio_ui_poll();
         usleep(10000);

@@ -25,6 +25,8 @@ The packaged app is at `$env_root/appbuild/build/tfcard/apps/fiio-disc-podcasts/
 - `app/src/backend_net.cpp` handles network requests, feed parsing, subscriptions, and episode downloads.
 - `app/src/media_cover.cpp` handles embedded cover art.
 - `app/src/radio_ui.c` and `app/src/disc-demo.sh` integrate device connectivity.
+- `app/src/localization.c`, `localization.h` and `localization_strings.inc` contain the ten-language UI string table, system-locale detection, status translation and saved language preference.
+- `app/src/text_keyboard.c` and `text_keyboard.h` define the per-language keyboard layouts, the saved enabled-layout set and the layout carousel.
 - `app/compat/v273/` contains startup code for firmware 2.73.
 
 ## Check on the player
@@ -33,7 +35,8 @@ The packaged app is at `$env_root/appbuild/build/tfcard/apps/fiio-disc-podcasts/
 2. Connect to Wi-Fi, search by title and RSS URL, and subscribe to a feed.
 3. Download an episode and confirm that it appears under `/Podcasts/` on the card.
 4. Check playback, pause, seeking, and volume on the device.
-5. Exit and reopen the app. Check that the library and playback position persist.
+5. Swipe down from the top edge to open Settings. Choose Language and check that labels update immediately and the choice persists after reopening the app. Open Keyboard layouts, toggle several layouts, and check that the keyboard layout button cycles only through the enabled layouts and persists after reopening the app.
+6. Exit and reopen the app. Check that the library and playback position persist.
 
 ## Publish a release
 
@@ -51,9 +54,9 @@ For manual recovery, close the app and restore `apps/fiio-disc-podcasts/fiio-dis
 
 From the repository root run `.\preview.ps1` in PowerShell. The local SDK must include the LVGL and FreeType sources. Use 64-bit Python 3.10+ with Tk, Pillow 10+ and MSYS2 UCRT64 GCC. Set `PREVIEW_CC` to an alternate GCC executable if needed. The preview prefers the local firmware font and falls back to Segoe UI. Override it with `PODCASTS_PREVIEW_FONT`.
 
-- Click, drag, scroll with the wheel or swipe from the left edge. Keys 1–3 change zoom. F12 saves a transparent 360×360 PNG in `preview`. Escape closes the preview.
+- Click, drag, scroll with the wheel, swipe down from the top edge for Settings, or swipe from the left edge to go back. Keys 1–3 change zoom. F12 saves a transparent 360×360 PNG in `preview`. Escape closes the preview.
 - Changes to UI sources, demo data or app headers restart the preview at the home screen. Use `.\preview.ps1 -NoWatch -Scale 1` to disable watching.
-- Run `.\preview.ps1 -Screenshots` to regenerate the eight English app screenshots in `preview/` as lossless WebP files without opening a window. The device photo and stock player screenshots are preserved. The preview uses demo subscriptions, simulated downloads, battery and Wi-Fi. It does not install updates or access the player's storage.
+- Run `.\preview.ps1 -Screenshots` to regenerate the English app screenshots in `preview/` and localized screenshots for every supported language in `preview/localization/<locale>/` as lossless WebP files without opening a window. Locales are `zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `es`, `it`, `de`, `fr` and `ru`. The preview uses `PODCASTS_PREVIEW_LANGUAGE` to select a locale for a single run; the settings drawer, language, keyboard layout and keyboard screenshots are included. The device photo and stock player screenshots are preserved. The preview uses demo subscriptions, simulated downloads, battery and Wi-Fi. It does not install updates or access the player's storage.
 
 ## Navigation performance
 

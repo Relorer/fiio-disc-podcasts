@@ -8,6 +8,12 @@
 
 A podcast app for the FiiO Snowsky Disc. Search for podcasts by name or RSS URL, subscribe, and download episodes over Wi-Fi. Play downloaded episodes in the stock player from the `Podcasts` folder at the root of the card.
 
+## Languages
+
+The app is available in Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, Italian, German, French and Russian. On first launch it follows the player's system language and falls back to English. Swipe down from the top edge to open the settings drawer, then tap **Language** to choose another language; the selection is saved for later launches. The same drawer lets you enable **Keyboard layouts** for any supported language. The keyboard layout button cycles through the enabled layouts only and defaults to English plus the player's system language.
+
+Localized preview screenshots are in [preview/localization](preview/localization).
+
 ## Install on firmware 2.73
 
 1. Download `fiio-disc-podcasts.zip` from the [latest release](https://github.com/Relorer/fiio-disc-podcasts/releases/latest) and extract it.
