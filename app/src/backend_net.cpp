@@ -2059,10 +2059,10 @@ const char *backend_download_state_text(const episode_t *episode)
     if (!episode)
         return "";
     switch (episode->dl) {
-    case DL_QUEUED: return T(QUEUED);
-    case DL_DOWNLOADING: return T(DOWNLOADING);
-    case DL_DONE: return T(DOWNLOADED);
-    case DL_ERROR: return T(DOWNLOAD_FAILED);
-    default: return T(NOT_DOWNLOADED);
+    case DL_QUEUED: return localization_text(STR_QUEUED);
+    case DL_DOWNLOADING: return localization_text(STR_DOWNLOADING);
+    case DL_DONE: return localization_text(STR_DOWNLOADED);
+    case DL_ERROR: return localization_text(STR_DOWNLOAD_FAILED);
+    default: return localization_text(STR_NOT_DOWNLOADED);
     }
 }

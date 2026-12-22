@@ -39,7 +39,9 @@ const char *localization_native_name(language_t language);
 const char *localization_text(string_id id);
 const char *localization_status(const char *canonical);
 
+#ifndef __cplusplus
 #define T(id) localization_text(STR_##id)
+#endif
 
 #ifdef __cplusplus
 }

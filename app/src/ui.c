@@ -196,6 +196,7 @@ static void add_font_path(char paths[FONT_PATH_LIMIT][512], int *count, const ch
     ++*count;
 }
 
+#ifdef _WIN32
 static int cjk_font_order(language_t language, int order[4])
 {
     static const int zh_cn[4] = {0, 1, 2, 3};
@@ -213,6 +214,7 @@ static int cjk_font_order(language_t language, int order[4])
         order[i] = source[i];
     return 4;
 }
+#endif
 
 static void init_fonts(void)
 {
