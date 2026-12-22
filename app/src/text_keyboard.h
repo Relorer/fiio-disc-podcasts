@@ -16,6 +16,7 @@ typedef struct {
 void text_keyboard_settings_init(void);
 bool text_keyboard_layout_selected(language_t layout);
 bool text_keyboard_toggle_layout(language_t layout);
+bool text_keyboard_set_language(language_t language);
 int text_keyboard_selected_layout_count(void);
 language_t text_keyboard_active_layout(void);
 bool text_keyboard_cycle_layout(void);

@@ -28,18 +28,18 @@ typedef struct {
 #define ROWS(r1, r2, r3) { LOWER_ROWS r1, LOWER_ROWS r2, LOWER_ROWS r3 }
 
 static const keyboard_layout layouts[LANG_COUNT] = {
-    [LANG_ZH_CN] = { .lower = { ROW11("q","w","e","r","t","y","u","i","o","p","-"),
-                                  ROW11("a","s","d","f","g","h","j","k","l","@","_"),
-                                  ROW11("z","x","c","v","b","n","m",",",".",":","/") },
-                     .upper = { ROW11("Q","W","E","R","T","Y","U","I","O","P","-"),
-                                  ROW11("A","S","D","F","G","H","J","K","L","@","_"),
-                                  ROW11("Z","X","C","V","B","N","M",",",".",":","/") } },
-    [LANG_ZH_TW] = { .lower = { ROW11("q","w","e","r","t","y","u","i","o","p","-"),
-                                  ROW11("a","s","d","f","g","h","j","k","l","@","_"),
-                                  ROW11("z","x","c","v","b","n","m",",",".",":","/") },
-                     .upper = { ROW11("Q","W","E","R","T","Y","U","I","O","P","-"),
-                                  ROW11("A","S","D","F","G","H","J","K","L","@","_"),
-                                  ROW11("Z","X","C","V","B","N","M",",",".",":","/") } },
+    [LANG_ZH_CN] = { .lower = { ROW11("的","一","是","不","了","在","人","有","我","他","这"),
+                                  ROW11("个","中","大","来","上","国","到","说","们","为","子"),
+                                  ROW11("和","你","地","出","道","也","时","年","得","就","那") },
+                     .upper = { ROW11("要","下","以","生","会","自","着","去","之","过","家"),
+                                  ROW11("学","对","可","她","里","后","小","么","心","多","天"),
+                                  ROW11("而","能","好","都","然","没","日","于","起","还","发") } },
+    [LANG_ZH_TW] = { .lower = { ROW11("的","一","是","不","了","在","人","有","我","他","這"),
+                                  ROW11("個","中","大","來","上","國","到","說","們","為","子"),
+                                  ROW11("和","你","地","出","道","也","時","年","得","就","那") },
+                     .upper = { ROW11("要","下","以","生","會","自","著","去","之","過","家"),
+                                  ROW11("學","對","可","她","裡","後","小","麼","心","多","天"),
+                                  ROW11("而","能","好","都","然","沒","日","於","起","還","發") } },
     [LANG_EN] = { .lower = { ROW11("q","w","e","r","t","y","u","i","o","p","-"),
                               ROW11("a","s","d","f","g","h","j","k","l","@","_"),
                               ROW11("z","x","c","v","b","n","m",",",".",":","/") },
@@ -198,11 +198,21 @@ void text_keyboard_settings_init(void)
     localization_init();
     if (load_layout_settings())
         return;
-    selected_layouts = 1u << LANG_EN;
-    language_t system = localization_system_language();
-    if (system != LANG_EN)
-        selected_layouts |= 1u << system;
-    active_layout = LANG_EN;
+    language_t current = localization_language();
+    selected_layouts = 1u << current;
+    if (current != LANG_EN)
+        selected_layouts |= 1u << LANG_EN;
+    active_layout = current;
+}
+
+bool text_keyboard_set_language(language_t language)
+{
+    text_keyboard_settings_init();
+    if (language < 0 || language >= LANG_COUNT)
+        return false;
+    selected_layouts |= 1u << language;
+    active_layout = language;
+    return save_layout_settings();
 }
 
 bool text_keyboard_layout_selected(language_t layout)
@@ -300,12 +310,12 @@ static void update_map(text_keyboard *keyboard)
     const char *language_label = layout_short_names[layout];
     const char *mode_label = keyboard->symbols ? "ABC" : "123";
     const char *shift_label = keyboard->symbols == 1 ? T(KEY_MORE) :
-                              keyboard->symbols == 2 ? "123" : T(KEY_SHIFT);
+                              keyboard->symbols == 2 ? "123" : "Shift";
     keyboard->map[count++] = keyboard->allow_layouts ? language_label : "";
     keyboard->map[count++] = mode_label;
     keyboard->map[count++] = shift_label;
-    keyboard->map[count++] = T(KEY_SPACE);
-    keyboard->map[count++] = T(KEY_DEL);
+    keyboard->map[count++] = "Space";
+    keyboard->map[count++] = "Del";
     keyboard->map[count++] = "";
     lv_btnmatrix_set_map(keyboard->matrix, keyboard->map);
     lv_btnmatrix_set_btn_ctrl_all(keyboard->matrix, LV_BTNMATRIX_CTRL_CLICK_TRIG | LV_BTNMATRIX_CTRL_NO_REPEAT);

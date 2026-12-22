@@ -115,6 +115,9 @@ def screenshots(output_dir=SHOTS):
     click(240, 93)
     display.save("downloads")
     click(270, 50)
+    # Switch from the interface language layout to the English layout before typing Latin text.
+    if os.environ.get("PODCASTS_PREVIEW_LANGUAGE", "en") != "en":
+        click(44, 243)
     # Enter "tech" using the actual on-screen keyboard.
     for x, y in [(151, 115), (94, 115), (94, 194), (179, 155)]:
         click(x, y)
@@ -124,6 +127,17 @@ def screenshots(output_dir=SHOTS):
     display.save("search")
     click(180, 292)
     display.save("search-results")
+
+
+def layout_screenshots(output_dir=SHOTS / "layouts"):
+    display = Display(output_dir)
+    for pressed in (1, 0):
+        display.lib.preview_pointer(270, 50, pressed)
+        for _ in range(10):
+            display.step(20)
+    for _ in range(5):
+        display.step(20)
+    display.save(os.environ.get("PODCASTS_PREVIEW_LANGUAGE", "en"))
 
 
 def window(args):
@@ -230,6 +244,7 @@ def main():
     parser.add_argument("--scale", type=int, choices=[1, 2, 3], default=2)
     parser.add_argument("--screenshots", action="store_true")
     parser.add_argument("--screenshots-locale", metavar="LOCALE")
+    parser.add_argument("--screenshots-layout", metavar="LOCALE")
     parser.add_argument("--output-dir")
     parser.add_argument("--no-watch", action="store_true")
     parser.add_argument("--window", action="store_true")
@@ -243,6 +258,12 @@ def main():
         output = Path(args.output_dir) if args.output_dir else SHOTS / "localization" / args.screenshots_locale
         screenshots(output)
         return 0
+    if args.screenshots_layout:
+        os.environ["PODCASTS_PREVIEW_LANGUAGE"] = args.screenshots_layout
+        build()
+        output = Path(args.output_dir) if args.output_dir else SHOTS / "layouts"
+        layout_screenshots(output)
+        return 0
     if args.screenshots:
         build()
         sdk_env = dict(os.environ)
@@ -250,6 +271,9 @@ def main():
             env = dict(sdk_env, PODCASTS_PREVIEW_LANGUAGE=locale)
             command = [sys.executable, "-B", __file__, "--screenshots-locale", locale,
                        "--output-dir", str(SHOTS / "localization" / locale)]
+            subprocess.check_call(command, env=env)
+            command = [sys.executable, "-B", __file__, "--screenshots-layout", locale,
+                       "--output-dir", str(SHOTS / "layouts")]
             subprocess.check_call(command, env=env)
         # Refresh the English screenshots in the preview root as well.
         env = dict(sdk_env, PODCASTS_PREVIEW_LANGUAGE="en")

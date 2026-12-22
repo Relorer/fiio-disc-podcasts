@@ -1438,6 +1438,7 @@ static void drawer_language_clicked(lv_event_t *e)
     if (language == localization_language())
         return;
     localization_set_language(language, true);
+    text_keyboard_set_language(language);
     refresh_language_ui();
 }
 
@@ -1523,6 +1524,7 @@ static void drawer_begin_pull(void)
     lv_anim_del(drawer_panel, drawer_anim_exec);
     lv_obj_clear_flag(drawer_shade, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(drawer_panel, LV_OBJ_FLAG_HIDDEN);
+    drawer_set_offset_value(0);
     drawer_shown = true;
     drawer_view = DRAWER_VIEW_MAIN;
     lv_obj_add_flag(drawer_language_view, LV_OBJ_FLAG_HIDDEN);
@@ -1864,6 +1866,17 @@ static int smooth_drag_y(int previous, int raw, uint32_t elapsed)
     return target - LV_CLAMP(-18 * 256, lag, 18 * 256);
 }
 
+static bool drawer_drag_should_open(bool opening, int dy, uint32_t elapsed)
+{
+    int moved = opening ? dy : -dy;
+    if (elapsed < 1)
+        elapsed = 1;
+    bool flick = moved >= 32 && (long)moved * 1000 / (long)elapsed >= 600;
+    if (opening)
+        return drawer_offset * 2 >= DRAWER_HEIGHT || flick;
+    return drawer_offset * 2 >= DRAWER_HEIGHT && !flick;
+}
+
 void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
 {
     enum {
@@ -1873,11 +1886,16 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
         EXIT_SWIPE = 76,
         TOP_ZONE = 46,
         MAX_VERTICAL_DRIFT = 32,
+        DRAWER_DRAG_NONE = 0,
+        DRAWER_DRAG_OPEN,
+        DRAWER_DRAG_CLOSE,
     };
     static bool pressed;
-    static bool from_edge, from_top, consumed, on_list, dragging, drawer_dragging;
+    static bool from_edge, from_top, consumed, on_list, dragging;
     static int filtered_y;
     static lv_point_t start;
+    static int drawer_drag, drawer_drag_origin;
+    static uint32_t press_tick;
 
     lv_point_t point = data->point;
 
@@ -1892,9 +1910,11 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
         last_touch = lv_tick_get();
         if (!pressed) {
             start = point;
+            press_tick = last_touch;
             on_list = starts_on_list(point);
             dragging = false;
-            drawer_dragging = false;
+            drawer_drag = DRAWER_DRAG_NONE;
+            drawer_drag_origin = 0;
             filtered_y = point.y * 256;
             int x = point.x - screen_size / 2;
             int y = point.y - screen_size / 2;
@@ -1908,30 +1928,29 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
         }
         int distance = point.x - start.x;
         int dy = point.y - start.y;
-        if (drawer_shown) {
-            if (!drawer_dragging && start.y < DRAWER_HEIGHT && dy <= -DRAG_THRESHOLD &&
-                abs(dy) > abs(distance)) {
+        if (drawer_drag == DRAWER_DRAG_OPEN) {
+            drawer_set_offset_value(dy);
+        } else if (drawer_drag == DRAWER_DRAG_CLOSE) {
+            drawer_set_offset_value(drawer_drag_origin + dy);
+        } else if (drawer_shown) {
+            if (start.y < DRAWER_HEIGHT && dy <= -DRAG_THRESHOLD && abs(dy) > abs(distance)) {
                 lv_indev_wait_release(lv_indev_get_act());
-                drawer_dragging = true;
-            }
-            if (drawer_dragging) {
-                int offset = DRAWER_HEIGHT + dy;
-                drawer_set_offset_value(offset);
+                drawer_drag = DRAWER_DRAG_CLOSE;
+                drawer_drag_origin = drawer_offset;
+                drawer_set_offset_value(drawer_drag_origin + dy);
             }
         } else if (from_top && !consumed) {
-            if (!drawer_dragging && dy >= DRAG_THRESHOLD && dy > abs(distance)) {
+            if (dy >= DRAG_THRESHOLD && dy > abs(distance)) {
                 lv_indev_wait_release(lv_indev_get_act());
-                drawer_dragging = true;
+                drawer_drag = DRAWER_DRAG_OPEN;
+                drawer_drag_origin = 0;
                 on_list = false;
                 from_edge = false;
                 drawer_begin_pull();
-            }
-            if (drawer_dragging) {
-                int offset = dy;
-                drawer_set_offset_value(offset);
+                drawer_set_offset_value(dy);
             }
         }
-        if (!drawer_dragging) {
+        if (drawer_drag == DRAWER_DRAG_NONE) {
             if (on_list && !consumed && (dragging || (abs(dy) >= DRAG_THRESHOLD && abs(dy) > abs(distance)))) {
                 from_edge = false;
                 filtered_y = smooth_drag_y(filtered_y, point.y, elapsed);
@@ -1953,23 +1972,42 @@ void ui_handle_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
         }
         pressed = true;
     } else {
-        if (drawer_dragging) {
-            bool open = drawer_offset * 2 >= DRAWER_HEIGHT;
-            drawer_finish_drag(open);
+        uint32_t gesture_elapsed = lv_tick_elaps(press_tick);
+        if (drawer_drag == DRAWER_DRAG_OPEN || drawer_drag == DRAWER_DRAG_CLOSE) {
+            int dy = point.y - start.y;
+            bool opening = drawer_drag == DRAWER_DRAG_OPEN;
+            drawer_set_offset_value(opening ? dy : drawer_drag_origin + dy);
+            drawer_finish_drag(drawer_drag_should_open(opening, dy, gesture_elapsed));
         } else if (pressed && !consumed) {
             int distance = point.x - start.x;
-            bool valid = from_edge && abs(point.y - start.y) <= MAX_VERTICAL_DRIFT;
-            if (valid && distance >= BACK_SWIPE)
+            int dy = point.y - start.y;
+            bool vertical = abs(dy) > abs(distance);
+            if (drawer_shown && dy <= -DRAG_THRESHOLD * 3 && vertical) {
                 lv_indev_wait_release(lv_indev_get_act());
-            bool went_back = valid && distance >= BACK_SWIPE && ui_back_on_swipe();
-            if (!went_back)
-                ui_edge_swipe_release(valid && distance >= EXIT_SWIPE);
+                drawer_drag_origin = drawer_offset;
+                drawer_set_offset_value(drawer_drag_origin + dy);
+                drawer_finish_drag(drawer_drag_should_open(false, dy, gesture_elapsed));
+            } else if (!drawer_shown && from_top && dy >= DRAG_THRESHOLD * 3 && vertical) {
+                lv_indev_wait_release(lv_indev_get_act());
+                from_edge = false;
+                on_list = false;
+                drawer_begin_pull();
+                drawer_set_offset_value(dy);
+                drawer_finish_drag(drawer_drag_should_open(true, dy, gesture_elapsed));
+            } else {
+                bool valid = from_edge && abs(point.y - start.y) <= MAX_VERTICAL_DRIFT;
+                if (valid && distance >= BACK_SWIPE)
+                    lv_indev_wait_release(lv_indev_get_act());
+                bool went_back = valid && distance >= BACK_SWIPE && ui_back_on_swipe();
+                if (!went_back)
+                    ui_edge_swipe_release(valid && distance >= EXIT_SWIPE);
+            }
         }
         consumed = false;
         pressed = false;
         from_edge = false;
         from_top = false;
-        drawer_dragging = false;
+        drawer_drag = DRAWER_DRAG_NONE;
     }
 }
 

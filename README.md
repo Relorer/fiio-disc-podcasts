@@ -10,9 +10,9 @@ A podcast app for the FiiO Snowsky Disc. Search for podcasts by name or RSS URL,
 
 ## Languages
 
-The app is available in Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, Italian, German, French and Russian. On first launch it follows the player's system language and falls back to English. Swipe down from the top edge to open the settings drawer, then tap **Language** to choose another language; the selection is saved for later launches. The same drawer lets you enable **Keyboard layouts** for any supported language. The keyboard layout button cycles through the enabled layouts only and defaults to English plus the player's system language.
+The app is available in Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, Italian, German, French and Russian. On first launch it follows the player's system language and falls back to English. Swipe down from the top edge to open the settings drawer, then tap **Language** to choose another language; the selection is saved for later launches. The same drawer lets you enable **Keyboard layouts** for any supported language. The keyboard layout button cycles through the enabled layouts only and defaults to the interface language plus English.
 
-Localized preview screenshots are in [preview/localization](preview/localization).
+Localized preview screenshots are in [preview/localization](preview/localization), and keyboard layout previews for every language are in [preview/layouts](preview/layouts).
 
 ## Install on firmware 2.73
 
