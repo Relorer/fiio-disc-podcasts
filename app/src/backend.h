@@ -97,6 +97,11 @@ int backend_search(const char *query, int *ids, int max_ids);
 void backend_subscribe(int podcast_id, bool subscribed);
 void backend_toggle_download(int episode_id);
 
+/* True when a subscribed podcast has an episode newer than its last opened time. */
+bool backend_podcast_has_new_episodes(int podcast_id);
+/* Marks the podcast page as opened now and clears its new-episode state. */
+void backend_podcast_opened(int podcast_id);
+
 
 /* Builds the local path of a downloaded episode. */
 void backend_episode_path(const episode_t *episode, char *out, size_t out_size);

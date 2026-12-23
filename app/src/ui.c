@@ -29,7 +29,7 @@ enum { ROW_POOL = 10 };
 typedef enum { SUBSCRIPTIONS, DOWNLOADS, EPISODES, RESULTS } list_kind;
 
 typedef struct {
-    lv_obj_t *row, *title, *meta, *button, *avatar;
+    lv_obj_t *row, *title, *meta, *button, *avatar, *badge;
     int id, state, art_revision;
     char art[ART_BASE_SIZE], fallback[ART_BASE_SIZE];
     bool pending;
@@ -610,6 +610,24 @@ static void bind_row(row_list *view, int index)
         lv_obj_set_y(slot->row, y);
     if (!episodes)
         bind_avatar(slot, p, ep);
+    if (view->kind == SUBSCRIPTIONS) {
+        if (!slot->badge) {
+            slot->badge = lv_obj_create(slot->row);
+            lv_obj_remove_style_all(slot->badge);
+            lv_obj_clear_flag(slot->badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_size(slot->badge, 11, 11);
+            lv_obj_set_pos(slot->badge, 39, 6);
+            lv_obj_set_style_radius(slot->badge, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(slot->badge, lv_color_hex(COL_ACCENT), 0);
+            lv_obj_set_style_bg_opa(slot->badge, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(slot->badge, 2, 0);
+            lv_obj_set_style_border_color(slot->badge, lv_color_hex(COL_CARD), 0);
+        }
+        if (backend_podcast_has_new_episodes(p->id))
+            lv_obj_clear_flag(slot->badge, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(slot->badge, LV_OBJ_FLAG_HIDDEN);
+    }
     slot->id = id;
     set_text(slot->title, ep ? ep->title : p->title);
     if (ep)
@@ -878,6 +896,7 @@ static void podcast_open(int podcast_id, bool from_search)
     podcast_filter[0] = 0;
     lv_obj_add_flag(podcast_filter_overlay, LV_OBJ_FLAG_HIDDEN);
     lv_obj_scroll_to_y(podcast_list, 0, LV_ANIM_OFF);
+    backend_podcast_opened(podcast_id);
     backend_refresh_feed(podcast_id);
     podcast_back_to_search = from_search;
     podcast_show();

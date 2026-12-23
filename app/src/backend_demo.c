@@ -2,7 +2,9 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "app.h"
 #include "localization.h"
@@ -98,6 +100,9 @@ static episode_t episodes[] = {
 static const int podcast_count = (int)(sizeof(podcasts) / sizeof(podcasts[0]));
 static const int episode_count = (int)(sizeof(episodes) / sizeof(episodes[0]));
 static int revision;
+static time_t opened_at[sizeof(podcasts) / sizeof(podcasts[0])];
+/* Preview-only flag: shows the new-episode badge on the first subscription. */
+static bool demo_new_episode;
 
 static void bump(void)
 {
@@ -107,6 +112,7 @@ static void bump(void)
 void backend_init(void)
 {
     revision = 1;
+    demo_new_episode = getenv("PODCASTS_PREVIEW_NEW") != NULL;
     backend_revision();
 }
 
@@ -215,6 +221,30 @@ void backend_subscribe(int podcast_id, bool subscribed)
         return;
     podcast->subscribed = subscribed;
     bump();
+}
+
+bool backend_podcast_has_new_episodes(int podcast_id)
+{
+    if (podcast_id <= 0 || podcast_id > podcast_count || !podcasts[podcast_id - 1].subscribed)
+        return false;
+    if (podcast_id == 1 && demo_new_episode)
+        return true;
+    for (int i = 0; i < episode_count; ++i)
+        if (episodes[i].podcast_id == podcast_id &&
+            episodes[i].published_at > (int64_t)opened_at[podcast_id - 1])
+            return true;
+    return false;
+}
+
+void backend_podcast_opened(int podcast_id)
+{
+    if (podcast_id <= 0 || podcast_id > podcast_count)
+        return;
+    if (backend_podcast_has_new_episodes(podcast_id))
+        bump();
+    if (podcast_id == 1)
+        demo_new_episode = false;
+    opened_at[podcast_id - 1] = time(NULL);
 }
 
 void backend_toggle_download(int episode_id)
