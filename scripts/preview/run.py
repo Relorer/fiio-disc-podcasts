@@ -129,6 +129,11 @@ def screenshots(output_dir=SHOTS):
     display.save("search-results")
 
 
+def new_episode_screenshot(output_dir=SHOTS):
+    display = Display(output_dir)
+    display.save("podcasts-new")
+
+
 def layout_screenshots(output_dir=SHOTS / "layouts"):
     display = Display(output_dir)
     for pressed in (1, 0):
@@ -244,6 +249,7 @@ def main():
     parser.add_argument("--scale", type=int, choices=[1, 2, 3], default=2)
     parser.add_argument("--screenshots", action="store_true")
     parser.add_argument("--screenshots-locale", metavar="LOCALE")
+    parser.add_argument("--screenshots-new", action="store_true")
     parser.add_argument("--screenshots-layout", metavar="LOCALE")
     parser.add_argument("--output-dir")
     parser.add_argument("--no-watch", action="store_true")
@@ -252,6 +258,12 @@ def main():
     os.chdir(ROOT)
     if args.window:
         return window(args)
+    if args.screenshots_new:
+        os.environ["PODCASTS_PREVIEW_NEW"] = "1"
+        build()
+        output = Path(args.output_dir) if args.output_dir else SHOTS
+        new_episode_screenshot(output)
+        return 0
     if args.screenshots_locale:
         os.environ["PODCASTS_PREVIEW_LANGUAGE"] = args.screenshots_locale
         build()
@@ -278,6 +290,9 @@ def main():
         # Refresh the English screenshots in the preview root as well.
         env = dict(sdk_env, PODCASTS_PREVIEW_LANGUAGE="en")
         subprocess.check_call([sys.executable, "-B", __file__, "--screenshots-locale", "en",
+                               "--output-dir", str(SHOTS)], env=env)
+        env = dict(sdk_env, PODCASTS_PREVIEW_NEW="1")
+        subprocess.check_call([sys.executable, "-B", __file__, "--screenshots-new",
                                "--output-dir", str(SHOTS)], env=env)
         return 0
     while True:

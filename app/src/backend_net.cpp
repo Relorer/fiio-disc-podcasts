@@ -45,10 +45,17 @@ namespace {
 constexpr int max_feeds = 128;
 constexpr int max_episodes = BACKEND_LIBRARY_LIMIT;
 constexpr size_t max_response = 8 * 1024 * 1024;
-constexpr unsigned library_version = 5;
+constexpr unsigned library_version = 6;
 constexpr size_t max_episode_description = 8192;
 constexpr int media_name_size = 244;
 struct Feed {
+    podcast_t podcast;
+    time_t checked;
+    time_t attempted;
+    time_t opened; /* Last time the podcast page was opened. */
+};
+/* On-disk feed layout of library versions 1..5. */
+struct LegacyFeed {
     podcast_t podcast;
     time_t checked;
     time_t attempted;
@@ -1489,11 +1496,26 @@ void backend_init(void)
     if (file) {
         bool ok = fread(&library, offsetof(Library, feed), 1, file) == 1 &&
                   (library.version >= 1 && library.version <= library_version) && library.feeds >= 0 && library.feeds <= max_feeds &&
-                  library.episodes >= 0 && library.episodes <= max_episodes &&
-                  fread(library.feed, sizeof(Feed), library.feeds, file) ==
-                      static_cast<size_t>(library.feeds) &&
-                  fread(library.episode, sizeof(episode_t), library.episodes, file) ==
-                      static_cast<size_t>(library.episodes);
+                  library.episodes >= 0 && library.episodes <= max_episodes;
+        if (ok && library.version < 6) {
+            for (int i = 0; ok && i < library.feeds; ++i) {
+                LegacyFeed old{};
+                ok = fread(&old, sizeof(old), 1, file) == 1;
+                if (!ok)
+                    break;
+                library.feed[i].podcast = old.podcast;
+                library.feed[i].checked = old.checked;
+                library.feed[i].attempted = old.attempted;
+                // Treat episodes from an old library as already seen.
+                library.feed[i].opened = time(nullptr);
+            }
+        } else if (ok) {
+            ok = fread(library.feed, sizeof(Feed), library.feeds, file) ==
+                 static_cast<size_t>(library.feeds);
+        }
+        if (ok)
+            ok = fread(library.episode, sizeof(episode_t), library.episodes, file) ==
+                 static_cast<size_t>(library.episodes);
         if (ok && library.version >= 2)
             ok = fread(library.media_name, media_name_size, library.episodes, file) ==
                  static_cast<size_t>(library.episodes);
@@ -1731,6 +1753,13 @@ void backend_poll(uint32_t dt_ms, bool interacting, wifi_state wifi)
         for (int i = 0; i < library.episodes; ++i)
             if (retry_on_link[i])
                 retry_at[i] = 0;
+        /* Check subscriptions for new episodes on every start and Wi-Fi link. */
+        for (int i = 0; i < library.feeds; ++i) {
+            if (!library.feed[i].podcast.subscribed)
+                continue;
+            library.feed[i].checked = 0;
+            library.feed[i].attempted = 0;
+        }
     }
     if (interacting || idle_scan_ms < 500)
         return;
@@ -1953,10 +1982,41 @@ void backend_subscribe(int id, bool subscribed)
     if (!podcast || podcast->subscribed == subscribed)
         return;
     podcast->subscribed = subscribed;
-    if (subscribed)
+    if (subscribed) {
+        /* Do not mark the existing episodes of a new subscription as new. */
+        library.feed[id - 1].opened = time(nullptr);
         backend_refresh_feed(id);
+    }
     dirty = true;
     ++revision;
+}
+
+bool backend_podcast_has_new_episodes(int id)
+{
+    const auto *podcast = backend_podcast_by_id(id);
+    if (!podcast || !podcast->subscribed)
+        return false;
+    const time_t opened = library.feed[id - 1].opened;
+    for (int i = 0; i < library.episodes; ++i) {
+        const auto &episode = library.episode[i];
+        if (episode.podcast_id == id && episode.published_at > static_cast<int64_t>(opened))
+            return true;
+    }
+    return false;
+}
+
+void backend_podcast_opened(int id)
+{
+    if (!backend_podcast_by_id(id))
+        return;
+    const bool had_new = backend_podcast_has_new_episodes(id);
+    const time_t now = time(nullptr);
+    if (library.feed[id - 1].opened != now) {
+        library.feed[id - 1].opened = now;
+        dirty = true;
+    }
+    if (had_new)
+        ++revision;
 }
 
 void backend_toggle_download(int id)
